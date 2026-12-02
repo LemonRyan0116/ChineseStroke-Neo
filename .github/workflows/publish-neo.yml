@@ -1,0 +1,33 @@
+name: Publish Neo v0.5.5
+on:
+  push:
+    branches:
+      - publish/v0.5.5
+    paths:
+      - release-assets/v0.5.5.json
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: bbcd7b67f8e086db8c377ab1fdb4a7c7e9032ebb
+    steps:
+      - name: Verify the approved portable package and publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/release-assets/v0.5.5.json?ref=$GITHUB_SHA" > release.json
+          blob=$(jq -er '.blob | select(test("^[a-f0-9]{40}$"))' release.json)
+          checksum=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' release.json)
+          asset=T9-Stroke-Neo-0.5.5-Windows.zip
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/git/blobs/$blob" > "$asset"
+          printf '%s  %s\n' "$checksum" "$asset" | sha256sum --check
+          cat > notes.md <<'NOTES'
+          Windows 免安裝預覽版。解壓後開啟 T9-Stroke-Neo-0.5.5-portable.exe。
+          
+          修正切換或關閉文字欄時可能出現的 ElementNotAvailableException。內含用戶驗收過的 EXE、校驗值、對應原始碼、上游筆畫碼表及授權聲明。
+          NOTES
+          gh release create v0.5.5 "$asset" --target "$SOURCE_SHA" --prerelease --title 'T9 Stroke Neo 0.5.5 · Windows 免安裝版' --notes-file notes.md
