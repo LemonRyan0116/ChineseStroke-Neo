@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace T9StrokeNeo
 {
-    internal sealed class NeoButton : Button
+    internal class NeoButton : Button
     {
         private readonly string glyph;
         private bool hovered, pressed;
@@ -54,7 +54,7 @@ namespace T9StrokeNeo
             if (glyph != null)
             {
                 var state = g.Save();
-                g.TranslateTransform(11, (Height - 16) / 2f);
+                g.TranslateTransform(Text.Length == 0 ? (Width - 16) / 2f : 11, (Height - 16) / 2f);
                 using (var pen = new Pen(Enabled ? ink : text, 1.45f))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
@@ -93,6 +93,17 @@ namespace T9StrokeNeo
                 case "pin":
                     g.DrawLines(pen, new[] {new Point(6, 2), new Point(11, 7), new Point(9, 7), new Point(7, 10), new Point(3, 6), new Point(6, 4), new Point(6, 2)});
                     g.DrawLine(pen, 5, 8, 2, 13); break;
+                case "settings":
+                    var gear = new PointF[32];
+                    for (int i = 0; i < gear.Length; i++)
+                    {
+                        double angle = (i - 1.5) * Math.PI / 16;
+                        double radius = i % 4 == 1 || i % 4 == 2 ? 7 : 5.2;
+                        gear[i] = new PointF(8 + (float)(radius * Math.Cos(angle)), 8 + (float)(radius * Math.Sin(angle)));
+                    }
+                    g.DrawPolygon(pen, gear);
+                    g.DrawEllipse(pen, 5.6f, 5.6f, 4.8f, 4.8f);
+                    break;
             }
         }
 
@@ -100,5 +111,46 @@ namespace T9StrokeNeo
         protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+    }
+
+    internal sealed class NeoChoice : NeoButton
+    {
+        private readonly ContextMenuStrip menu = new ContextMenuStrip();
+        private readonly ToolStripMenuItem[] choices;
+        private int selected;
+
+        internal NeoChoice(string label, int width, int selected, params string[] labels) : base(null)
+        {
+            AccessibleName = label;
+            AutoSize = false;
+            Size = new Size(width, 31);
+            choices = new ToolStripMenuItem[labels.Length];
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int index = i;
+                var choice = new ToolStripMenuItem(labels[i]);
+                choice.Click += delegate { SelectChoice(index); };
+                choices[i] = choice;
+                menu.Items.Add(choice);
+            }
+            SelectChoice(selected);
+            Click += delegate { menu.Show(this, new Point(0, Height)); };
+        }
+
+        internal int SelectedIndex { get { return selected; } }
+
+        private void SelectChoice(int index)
+        {
+            selected = index;
+            for (int i = 0; i < choices.Length; i++) choices[i].Checked = i == index;
+            Text = choices[index].Text + "  ▾";
+            AccessibleDescription = choices[index].Text;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) menu.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }

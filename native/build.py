@@ -54,10 +54,11 @@ def build_dictionary(source, destination):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python native/build.py (--download | path-to-pinned-stroke.dict.yaml)")
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--debug"):
+        raise SystemExit("Usage: python native/build.py (--download | path-to-pinned-stroke.dict.yaml) [--debug]")
 
     source_arg = sys.argv[1]
+    debug = len(sys.argv) == 3
     if source_arg == "--download":
         request = Request(
             "https://api.github.com/repos/rime/rime-stroke/git/blobs/" + SOURCE_BLOB,
@@ -78,14 +79,17 @@ def main():
     with tempfile.TemporaryDirectory(prefix="t9-neo-build-") as directory:
         data = Path(directory) / "strokes.gz"
         build_dictionary(source, data)
-        output = ROOT / "T9-Stroke-Neo-0.5.exe"
+        output = ROOT / ("T9-Stroke-Neo-0.5.5-portable" + ("-debug" if debug else "") + ".exe")
+        wpf = compiler.parent / "WPF"
         subprocess.run(
             [
-                str(compiler), "/nologo", "/target:winexe", "/platform:anycpu", "/optimize+",
+                str(compiler), "/nologo", "/target:winexe", "/platform:anycpu",
+                *(["/debug:full", "/optimize-"] if debug else ["/debug-", "/optimize+"]),
                 "/warnaserror+", "/codepage:65001", f"/out:{output}",
                 f"/win32manifest:{ROOT / 'native/app.manifest'}",
                 f"/win32icon:{ROOT / 'native/neo.ico'}",
                 "/reference:System.Windows.Forms.dll", "/reference:System.Drawing.dll",
+                *[f"/reference:{wpf / dll}" for dll in ("UIAutomationClient.dll", "UIAutomationTypes.dll", "WindowsBase.dll")],
                 f"/resource:{data},StrokeDictionary",
                 f"/resource:{ROOT / 'native/Rime-Stroke-LICENSE.txt'},StrokeLicense",
                 f"/resource:{ROOT / 'native/THIRD_PARTY_NOTICES.md'},StrokeNotices",
@@ -93,7 +97,10 @@ def main():
                 str(ROOT / "native/HongKongVocabulary.cs"),
                 str(ROOT / "native/TypingHistory.cs"),
                 str(ROOT / "native/NeoButton.cs"),
-                str(ROOT / "native/CandidateButton.cs"),
+                str(ROOT / "native/NeoPreferences.cs"),
+                str(ROOT / "native/PortableInput.cs"),
+                str(ROOT / "native/PortableSmoke.cs"),
+                str(ROOT / "native/RankAudit.cs"),
                 str(ROOT / "native/StrokeDictionary.cs"), str(ROOT / "native/Program.cs"),
             ],
             check=True,

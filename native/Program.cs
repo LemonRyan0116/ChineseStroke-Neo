@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("T9 Stroke Neo")]
 [assembly: AssemblyProduct("T9 Stroke Neo")]
-[assembly: AssemblyVersion("0.5.0.0")]
-[assembly: AssemblyFileVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.5.5.0")]
+[assembly: AssemblyFileVersion("0.5.5.0")]
 
 namespace T9StrokeNeo
 {
@@ -19,12 +19,34 @@ namespace T9StrokeNeo
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--test-portable-host")
+                return PortableSmoke.Host(args[1]);
+            if (args.Length == 2 && args[0] == "--test-portable-direct")
+                return PortableSmoke.Run(args[1]);
+            if (args.Length == 3 && args[0] == "--rank-audit")
+                return RankAudit.Run(args[1], args[2]);
             if (args.Length >= 2 && args[0] == "--self-test")
                 return SelfTest(args[1], args.Length == 3 ? args[2] : null);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            try { Application.Run(new Composer()); }
+            if (args.Any(arg => arg != "--read-only" && arg != "--portable-write" && arg != "--no-learning") ||
+                (args.Contains("--read-only") && args.Contains("--portable-write")))
+            {
+                MessageBox.Show("用法：Neo.exe [--read-only | --portable-write] [--no-learning]", "T9 Stroke Neo");
+                return 2;
+            }
+            try
+            {
+                using (var session = new NeoSession(args.Contains("--portable-write"), !args.Contains("--no-learning"),
+                    preferencesReadOnly: args.Contains("--read-only")))
+                using (var context = new ApplicationContext())
+                using (var portable = new PortableInput(session, context.ExitThread))
+                {
+                    portable.StartAutomatic();
+                    Application.Run(context);
+                }
+            }
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message, "T9 Stroke Neo", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -56,13 +78,57 @@ namespace T9StrokeNeo
                 Require(dictionary.WordCount > 90000, "Incomplete resource");
                 Require(dictionary.Candidates("ol", null).Contains("人"), "Wildcard");
                 Require(dictionary.Candidates("p", null)[9] == "：", "Punctuation order");
+                var controls = new NeoPreferences();
+                Require(PortableInput.HandledKey(Keys.J, false, false, controls) && !PortableInput.HandledKey(Keys.A, true, true, controls) &&
+                    !PortableInput.HandledKey(Keys.Tab, true, true, controls) && !PortableInput.HandledKey(Keys.D1, false, false, controls) &&
+                    PortableInput.HandledKey(Keys.D1, true, true, controls), "Portable key allow-list");
+                Require(controls.PageDirection(Keys.Space) == 1 && !controls.Commits(Keys.Space) && controls.Commits(Keys.Enter) &&
+                    !PortableInput.HandledKey(Keys.Space, false, false, controls), "Space pages only when there are candidates");
+                var shift = new ShiftTap();
+                shift.Observe(Keys.LShiftKey, true, false);
+                shift.Observe(Keys.A, true, false);
+                Require(!shift.Observe(Keys.LShiftKey, false, false), "Shift+A does not change mode");
+                shift.Observe(Keys.RShiftKey, true, false);
+                Require(shift.Observe(Keys.RShiftKey, false, false), "Shift tap changes mode");
+                var work = new Rectangle(0, 0, 1200, 700);
+                var popupSize = new Size(420, 42);
+                Require(CandidatePopup.Place(work, new Rectangle(200, 15, 700, 36), popupSize, null) == new Point(200, 57) &&
+                    CandidatePopup.Place(work, new Rectangle(600, 653, 10, 25), popupSize, null) == new Point(600, 605) &&
+                    CandidatePopup.Place(work, Rectangle.Empty, popupSize, new Point(990, -40)) == new Point(780, 0),
+                    "Candidate positioning below, above, and dragged on screen");
+                var unicode = PortableInput.UnicodeEvents("喺𨋢");
+                Require(unicode.Length == 6 && unicode[0].value.key.scan == '喺' && unicode[0].value.key.flags == 4 &&
+                    unicode[1].value.key.flags == 6 && char.IsHighSurrogate((char)unicode[2].value.key.scan) &&
+                    char.IsLowSurrogate((char)unicode[4].value.key.scan), "Unicode transport and supplementary plane");
+                Require(System.Runtime.InteropServices.Marshal.SizeOf(typeof(PortableInput.Input)) == (IntPtr.Size == 8 ? 40 : 28),
+                    "Win32 INPUT ABI");
                 var matching = dictionary.Candidates("uiukuu", null);
                 Require(matching[0] == "掃" && !matching.Contains("𘥢") && !matching.Contains("𘭠"), "HK candidate preference");
                 Require(dictionary.Candidates("uiukuu", null, exactOnly: true).Contains("扫"), "Exact-only and variant availability");
                 Require(dictionary.Codes("按鈕").Count > 1 && dictionary.Codes("揾到").Count > 0, "HK phrase variants");
                 Require(dictionary.Candidates("uiukuu", null).Take(5).Contains("掃描"), "HK phrase prefix");
+                Require(dictionary.Candidates("kiojjouiu", null).First() == "隱", "Screenshot prefix puts 隱 first");
+                Require(dictionary.Codes("藏").Any(code => dictionary.Candidates(code, null).Take(10).Contains("藏")),
+                    "藏 is available on the first page");
+                foreach (string word in new[] {"選", "飯", "遲", "買", "搜", "鍵", "準", "瞓", "餸"})
+                {
+                    var code = dictionary.Codes(word).First();
+                    var page = dictionary.Candidates(code, null).Take(10).ToArray();
+                    Require(page.Contains(word), "Cold ranking for " + word);
+                    results.Add(word + " " + code.ToUpperInvariant() + " = " + string.Join(" ", page));
+                    var partial = code.Substring(0, code.Length - 2);
+                    var partialPage = dictionary.Candidates(partial, null).Take(10).ToArray();
+                    Require(partialPage.Contains(word), "Cold prefix ranking for " + word + ": " + string.Join(" ", partialPage));
+                }
+                var coldFixture = new StrokeDictionary(new[] {new Entry("𡉜", "ui"), new Entry("時", "uiuu"), new Entry("餸", "uiuuu")});
+                Require(coldFixture.Candidates("ui", null).SequenceEqual(new[] {"餸", "時", "𡉜"}) &&
+                    coldFixture.Candidates("ui", null, exactOnly: true).SequenceEqual(new[] {"𡉜"}),
+                    "Common partial matches ahead of rare exact hits with exact-only still available");
                 Require(HongKongVocabulary.Suggest("已經按")[0] == "鈕", "HK association");
                 Require(HongKongVocabulary.Suggest("今晚")[0] == "有", "Longest context");
+                string tail = HongKongVocabulary.ContextTail(HongKongVocabulary.ContextTail("我很") + "好");
+                Require(tail == "很好" && HongKongVocabulary.Suggest(tail).First() == "呀" &&
+                    HongKongVocabulary.Suggest("夜晚。").Length == 0, "Cantonese continuation across commits and punctuation break");
                 Require(dictionary.Candidates("o", null, HongKongVocabulary.Suggest("按")).IndexOf("鈕") <
                     dictionary.Candidates("o", null).IndexOf("鈕"), "Contextual search promotion");
                 results.Add("UIUKUU = " + string.Join(" ", matching.Take(10)));
@@ -80,13 +146,21 @@ namespace T9StrokeNeo
                     }
                 }
                 CheckHistory();
-                using (var window = new Composer(false) {ShowInTaskbar = false, Opacity = 0})
+                CheckPortableStorage();
+                CheckPreferences();
+                int[] expiredTarget;
+                Require(!PortableInput.TryReadEditable(out expiredTarget, delegate
                 {
-                    window.Show();
-                    Application.DoEvents();
-                    window.CheckInteractions();
-                    string preview = Environment.GetEnvironmentVariable("T9_NEO_TEST_PREVIEW");
-                    if (!string.IsNullOrEmpty(preview)) window.SaveTestPreview(preview);
+                    throw new System.Windows.Automation.ElementNotAvailableException();
+                }) && expiredTarget == null, "A removed Windows text field is rejected without throwing");
+                using (var session = new NeoSession(false, false))
+                using (var adapter = new PortableInput(session, delegate { }))
+                {
+                    Require(Application.OpenForms.Count == 0, "Portable startup does not construct an application form");
+                    Require(session.ReverseRows("龘").Any(row => row.Length > 45), "Reverse lookup long code");
+                    Require(session.ReverseRows("圖標和按").Count() == 4, "Reverse lookup decomposes unlisted phrase");
+                    string settingsPreview = Environment.GetEnvironmentVariable("T9_NEO_TEST_SETTINGS_PREVIEW");
+                    if (!string.IsNullOrEmpty(settingsPreview)) session.OpenSettings(settingsPreview);
                 }
                 results.Add("Built-in entries: " + entries.Count + ", unique items: " + dictionary.WordCount);
                 results.Add("PASS");
@@ -133,50 +207,108 @@ namespace T9StrokeNeo
             }
             finally { if (File.Exists(path)) File.Delete(path); }
         }
+
+        private static void CheckPreferences()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "neo-preferences-" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                Require(!NeoPreferences.Load(path).FollowFocus && !File.Exists(path), "Preference defaults do not write");
+                new NeoPreferences {Theme = 0, CandidateSize = 2, FollowFocus = true, TapShift = false,
+                    SpacePages = false, TabCommits = true, AutoActivate = false}.Save(path);
+                var preferences = NeoPreferences.Load(path);
+                Require(preferences.Theme == 0 && preferences.CandidateSize == 2 && preferences.FollowFocus &&
+                    !preferences.TapShift && !preferences.SpacePages && preferences.TabCommits && !preferences.AutoActivate &&
+                    preferences.Commits(Keys.Space) && preferences.Commits(Keys.Tab),
+                    "Theme, size and focus preferences round trip");
+                preferences.Theme = 1;
+                preferences.Save(path);
+                Require(NeoPreferences.Load(path).Theme == 1, "Existing preferences replaced atomically");
+            }
+            finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        private static void CheckPortableStorage()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "neo-storage-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string history = Path.Combine(directory, "typing-history.tsv");
+            try
+            {
+                using (var session = new NeoSession(false, true, directory))
+                {
+                    for (int i = 0; i < 12; i++) session.LearnCommit("今晚", "打機");
+                    Require(session.Suggestions("今晚").First() == "打機" &&
+                        Directory.GetFileSystemEntries(directory).Length == 0, "Session learns without storing");
+                }
+                using (var writable = new NeoSession(true, true, directory))
+                {
+                    for (int i = 0; i < 10; i++) writable.LearnCommit("今晚", "打機");
+                    Require(File.Exists(history), "Explicit portable storage");
+                }
+                using (var disabled = new NeoSession(false, false, directory))
+                    Require(disabled.Suggestions("今晚").First() == "有", "No-learning ignores persisted preferences");
+                File.Delete(history);
+                Directory.CreateDirectory(history);
+                using (var unavailable = new NeoSession(true, true, directory))
+                {
+                    for (int i = 0; i < 20; i++) unavailable.LearnCommit("今晚", "打機");
+                    Require(unavailable.StorageStatus.Contains("本次改用唯讀") &&
+                        unavailable.Suggestions("今晚").First() == "打機" &&
+                        Directory.GetFileSystemEntries(directory).Length == 1, "Write error falls back to memory");
+                }
+            }
+            finally
+            {
+                if (File.Exists(history)) File.Delete(history);
+                if (Directory.Exists(history)) Directory.Delete(history);
+                Directory.Delete(directory);
+            }
+        }
     }
 
-    internal sealed class Composer : Form
+    internal sealed class NeoSession : IDisposable
     {
-        private static readonly string[] KeyLabels = {"U 橫", "I 豎", "O 撇", "J 點／捺", "K 折", "L 萬用", "P 標點"};
         private static readonly Dictionary<char, string> Glyphs = new Dictionary<char, string> {
             {'u', "一"}, {'i', "丨"}, {'o', "丿"}, {'j', "丶"}, {'k', "乛"}, {'l', "＊"}, {'p', "標點"}
         };
-        private readonly TextBox output = new TextBox(), lookup = new TextBox();
-        private readonly Label composition = new Label(), status = new Label(), pageLabel = new Label(), countLabel = new Label();
-        private readonly ComboBox theme = new ComboBox(), size = new ComboBox();
-        private readonly TableLayoutPanel candidateBar = new TableLayoutPanel();
-        private readonly FlowLayoutPanel reverseBar = new FlowLayoutPanel();
-        private readonly ToolTip candidateHint = new ToolTip();
-        private readonly Button mode = new NeoButton(null), prev = new Button(), next = new Button(), unload = new NeoButton(null);
-        private readonly CheckBox learn = new CheckBox(), exact = new CheckBox();
-        private readonly CandidateButton[] candidateButtons = new CandidateButton[StrokeDictionary.PageSize];
         private readonly TypingHistory history;
-        private readonly string historyPath;
+        private string historyPath;
         private int pendingHistory;
         private readonly List<Entry> builtIn;
         private readonly StrokeDictionary builtInDictionary;
         private StrokeDictionary dictionary;
-        private string query = "";
-        private List<string> candidates = new List<string>();
-        private int page, active;
-        private bool chinese = true;
-        private Font candidateFont;
-        private readonly TableLayoutPanel candidatePanel = new TableLayoutPanel();
-        private readonly FlowLayoutPanel sidebar = new FlowLayoutPanel();
         private Color controlFill, controlBorder, controlHover, controlIcon;
-        private Color candidateSurface, candidateText, activeSurface, activeText, accent;
+        private Color background, foreground, candidateSurface;
+        private readonly Font font = new Font("Microsoft JhengHei UI", 10);
+        private readonly Font sectionFont;
+        internal Icon Icon { get; private set; }
 
-        internal Composer(bool persist = true)
+        private readonly bool disableLearning;
+        private string historyStatus;
+        private readonly NeoPreferences preferences;
+        private readonly string preferencesPath;
+        private readonly bool preferencesReadOnly;
+
+        internal NeoSession(bool persist = false, bool learning = true, string portableDirectory = null,
+            bool preferencesReadOnly = false)
         {
             builtIn = StrokeDictionary.LoadBuiltIn();
             dictionary = builtInDictionary = new StrokeDictionary(builtIn);
-            Text = "T9 Stroke Neo 0.5";
             using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("NeoIcon"))
                 Icon = new Icon(icon);
-            historyPath = persist ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "T9 Stroke Neo", "typing-history.tsv") : null;
+            sectionFont = new Font(font, FontStyle.Bold);
+            string portableHistory = Path.Combine(portableDirectory ?? AppDomain.CurrentDomain.BaseDirectory, "typing-history.tsv");
+            preferencesPath = Path.Combine(Path.GetDirectoryName(portableHistory), "neo-preferences.txt");
+            this.preferencesReadOnly = preferencesReadOnly;
+            try { preferences = NeoPreferences.Load(preferencesPath); }
+            catch (IOException) { preferences = new NeoPreferences(); }
+            catch (UnauthorizedAccessException) { preferences = new NeoPreferences(); }
+            catch (DecoderFallbackException) { preferences = new NeoPreferences(); }
+            historyPath = persist && learning ? portableHistory : null;
+            disableLearning = !learning;
             bool historyUnavailable = false;
-            try { history = TypingHistory.Load(historyPath); }
+            try { history = TypingHistory.Load(learning ? portableHistory : null); }
             catch (Exception ex)
             {
                 if (!(ex is IOException || ex is UnauthorizedAccessException || ex is DecoderFallbackException)) throw;
@@ -184,178 +316,190 @@ namespace T9StrokeNeo
                 historyPath = null;
                 historyUnavailable = true;
             }
-            Font = new Font("Microsoft JhengHei UI", 10);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(1120, 650);
-            MinimumSize = new Size(950, 570);
-            StartPosition = FormStartPosition.CenterScreen;
+            if (disableLearning) history.Enabled = false;
+            historyStatus = historyUnavailable ? "個人字頻讀取失敗 · 工作階段模式" :
+                disableLearning ? "唯讀 · 已停用學習" :
+                historyPath == null ? "唯讀 · 只在工作階段學習" : "便攜儲存 · 使用程式資料夾";
+        }
 
-            var layout = new TableLayoutPanel {Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, RowCount = 2};
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            Controls.Add(layout);
+        internal string StorageStatus { get { return historyStatus; } }
+        internal bool FollowFocus { get { return preferences.FollowFocus; } }
+        internal NeoPreferences Preferences { get { return preferences; } }
+        internal bool PrecisionDark { get { return preferences.Theme == 1; } }
+        internal int CandidateFontSize { get { return 12 + preferences.CandidateSize * 3; } }
 
-            var heading = Row();
-            heading.Controls.Add(new Label {Text = "T9 Stroke Neo", AutoSize = true, Font = new Font(Font.FontFamily, 21, FontStyle.Bold)});
-            heading.Controls.Add(new Label {Text = "香港繁體筆畫", AutoSize = true, Margin = new Padding(12, 12, 14, 0)});
-            theme.AccessibleName = "外觀";
-            Populate(theme, "暖霧", "藍灰");
-            size.AccessibleName = "候選字級";
-            Populate(size, "標準字級", "大字級", "特大字級");
-            heading.Controls.Add(theme);
-            heading.Controls.Add(size);
-            layout.Controls.Add(heading, 0, 0);
-            layout.SetColumnSpan(heading, 2);
+        internal void OpenSettings() { OpenSettings(null); }
 
-            var left = new TableLayoutPanel {ColumnCount = 1, RowCount = 6, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 12, 0)};
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(left, 0, 1);
-            var display = Row();
-            SetButton(mode, "中", delegate { ToggleMode(); });
-            composition.AutoSize = true;
-            display.Controls.Add(mode);
-            display.Controls.Add(CreateButton("標點", delegate { AddStroke('p'); output.Focus(); }, "mark"));
-            display.Controls.Add(CreateButton("查字", delegate { lookup.Focus(); lookup.SelectAll(); }, "search"));
-            Button pin = null;
-            pin = CreateButton("置頂", delegate { TopMost = !TopMost; pin.Text = TopMost ? "已置頂" : "置頂"; }, "pin");
-            display.Controls.Add(pin);
-            left.Controls.Add(display, 0, 0);
-
-            candidatePanel.ColumnCount = 2;
-            candidatePanel.RowCount = 2;
-            candidatePanel.Dock = DockStyle.Fill;
-            candidatePanel.Padding = new Padding(8, 5, 6, 5);
-            candidatePanel.Margin = new Padding(3, 5, 3, 3);
-            candidatePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            candidatePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
-            candidatePanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            candidatePanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            composition.Margin = new Padding(5, 3, 3, 1);
-            candidatePanel.Controls.Add(composition, 0, 0);
-            candidatePanel.SetColumnSpan(composition, 2);
-            candidateBar.Dock = DockStyle.Fill;
-            candidateBar.Margin = new Padding(0);
-            candidateBar.ColumnCount = candidateButtons.Length;
-            candidateBar.RowCount = 1;
-            candidateBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            candidateBar.GrowStyle = TableLayoutPanelGrowStyle.FixedSize;
-            for (int i = 0; i < candidateButtons.Length; i++)
-            {
-                int slot = i;
-                candidateBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 1));
-                var choice = new CandidateButton(candidateHint);
-                choice.Click += delegate { SelectCandidate(page * StrokeDictionary.PageSize + slot); };
-                candidateButtons[i] = choice;
-                candidateBar.Controls.Add(choice, i, 0);
-            }
-            var navigation = Row();
-            SetButton(prev, "‹", delegate { MovePage(-1); output.Focus(); });
-            SetButton(next, "›", delegate { MovePage(1); output.Focus(); });
-            prev.AccessibleName = "上一頁";
-            next.AccessibleName = "下一頁";
-            foreach (var arrow in new[] {prev, next})
-            {
-                arrow.AutoSize = false;
-                arrow.Size = new Size(27, 26);
-                arrow.Margin = new Padding(1);
-            }
-            navigation.Controls.Add(prev); navigation.Controls.Add(next);
-            candidatePanel.Controls.Add(candidateBar, 0, 1);
-            candidatePanel.Controls.Add(navigation, 1, 1);
-            left.Controls.Add(candidatePanel, 0, 1);
-            var pager = Row();
-            pageLabel.AutoSize = true;
-            pageLabel.Margin = new Padding(5, 6, 10, 0);
-            pager.Controls.Add(pageLabel);
-            exact.Text = "只顯示完整碼";
-            exact.AutoSize = true;
-            exact.CheckedChanged += delegate { Search(); output.Focus(); };
-            pager.Controls.Add(exact);
-            left.Controls.Add(pager, 0, 2);
-
-            output.Multiline = true;
-            output.AcceptsReturn = true;
-            output.ScrollBars = ScrollBars.Vertical;
-            output.AccessibleName = "文字區";
-            output.Font = new Font(Font.FontFamily, 14);
-            output.Dock = DockStyle.Fill;
-            output.TextChanged += delegate { if (query.Length > 0 || candidates.Count > 0) Reset(); };
-            output.Margin = new Padding(3, 10, 3, 10);
-            left.Controls.Add(output, 0, 3);
-            var actions = Row();
-            actions.Controls.Add(CreateButton("複製文字", CopyOutput, "copy"));
-            actions.Controls.Add(CreateButton("清空", delegate { output.Clear(); Reset(); status.Text = "已清空"; output.Focus(); }, "clear"));
-            left.Controls.Add(actions, 0, 4);
-            status.AutoSize = true;
-            status.Text = historyUnavailable ? "選字記憶暫時只在本次開啟期間有效。" : "在文字區按 O J 1 試打「人」。";
-            left.Controls.Add(status, 0, 5);
-
-            sidebar.Dock = DockStyle.Fill;
-            sidebar.FlowDirection = FlowDirection.TopDown;
-            sidebar.WrapContents = false;
-            sidebar.AutoScroll = true;
-            sidebar.Padding = new Padding(12, 8, 0, 0);
-            layout.Controls.Add(sidebar, 1, 1);
-            sidebar.Controls.Add(Section("筆畫鍵"));
-            var keys = new TableLayoutPanel {Width = 252, Height = 105, ColumnCount = 3, RowCount = 3};
-            for (int i = 0; i < 3; i++)
-            {
-                keys.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
-                keys.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3));
-            }
-            foreach (string label in KeyLabels)
-            {
-                char code = char.ToLowerInvariant(label[0]);
-                keys.Controls.Add(CreateButton(label, delegate { AddStroke(code); output.Focus(); }));
-            }
-            sidebar.Controls.Add(keys);
-            sidebar.Controls.Add(new Label {AutoSize = true, Text = "1–9／0 選字  ·  空白鍵提交\n↑／↓ 選候選  ·  −／= 翻頁\nEsc 取消  ·  Ctrl＋空白鍵切換"});
-            sidebar.Controls.Add(Section("筆畫反查"));
-            var search = Row();
-            lookup.Width = 156;
-            lookup.MaxLength = 64;
-            lookup.AccessibleName = "反查字詞";
-            lookup.KeyDown += delegate(object sender, KeyEventArgs e) {
-                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ShowReverse(); }
-            };
-            search.Controls.Add(lookup);
-            search.Controls.Add(CreateButton("查", ShowReverse));
-            sidebar.Controls.Add(search);
-            reverseBar.Width = 252;
-            reverseBar.Height = 78;
-            reverseBar.AutoScroll = true;
-            sidebar.Controls.Add(reverseBar);
-            sidebar.Controls.Add(Section("個人化"));
-            countLabel.AutoSize = true;
-            sidebar.Controls.Add(countLabel);
-            learn.Text = "記住選字及接字";
-            learn.AutoSize = true;
-            learn.Checked = history.Enabled;
-            learn.CheckedChanged += delegate { history.Enabled = learn.Checked; RefreshSuggestions(); SaveHistory(); };
-            sidebar.Controls.Add(learn);
-            sidebar.Controls.Add(CreateButton("清除學習記錄", delegate { history.Clear(); RefreshSuggestions(); SaveHistory(); status.Text = "已清除選字和接字記憶"; }, "reset"));
-            var dataButtons = Row();
-            dataButtons.Controls.Add(CreateButton("載入字表", ImportTable, "file"));
-            SetButton(unload, "卸載", delegate { SetDictionary(builtInDictionary); unload.Enabled = false; });
-            unload.Enabled = false;
-            dataButtons.Controls.Add(unload);
-            dataButtons.Controls.Add(CreateButton("來源", ShowNotices));
-            sidebar.Controls.Add(dataButtons);
-
-            theme.SelectedIndexChanged += delegate { ApplyTheme(); };
-            size.SelectedIndexChanged += delegate { UpdateCandidateFont(); };
-            UpdateCandidateFont();
+        internal void OpenSettings(string preview)
+        {
             ApplyTheme();
-            SetDictionary(dictionary);
-            Shown += delegate { output.Focus(); };
-            FormClosing += delegate { if (pendingHistory > 0) SaveHistory(); };
+            using (var dialog = new Form {Text = "T9 Stroke Neo · 設定", StartPosition = FormStartPosition.CenterScreen,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                ClientSize = new Size(594, 480), Font = font, AutoScaleMode = AutoScaleMode.Dpi,
+                ShowInTaskbar = true, BackColor = background, ForeColor = foreground, Icon = Icon})
+            {
+                var layout = new TableLayoutPanel {Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+                    Padding = new Padding(18)};
+                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                var panel = SettingsPanel();
+                var tools = SettingsPanel();
+                var body = new Panel {Dock = DockStyle.Fill, BackColor = candidateSurface};
+                body.Controls.Add(tools);
+                body.Controls.Add(panel);
+                tools.Hide();
+                var nav = Row();
+                nav.Margin = new Padding(0, 0, 0, 8);
+                nav.Controls.Add(CreateButton("輸入與外觀", delegate { tools.Hide(); panel.Show(); }, "settings"));
+                nav.Controls.Add(CreateButton("字庫與反查", delegate { panel.Hide(); tools.Show(); }, "search"));
+                layout.Controls.Add(Section("T9 Stroke Neo 設定"), 0, 0);
+                layout.Controls.Add(nav, 0, 1);
+                layout.Controls.Add(body, 0, 2);
+                var lightTheme = new RadioButton {Text = "淺色", AutoSize = true, Checked = !PrecisionDark};
+                var darkTheme = new RadioButton {Text = "深色", AutoSize = true, Checked = PrecisionDark};
+                var themeChoices = Row();
+                themeChoices.Controls.Add(lightTheme);
+                themeChoices.Controls.Add(darkTheme);
+                var fontChoice = new NeoChoice("候選字級", 132, preferences.CandidateSize, "標準字級", "大字級", "特大字級");
+                var follow = new CheckBox {Text = "啟用後跟隨已驗證的文字欄", AutoSize = true, Checked = FollowFocus};
+                var tapShift = new CheckBox {Text = "單按 Shift 切換中英文", AutoSize = true, Checked = preferences.TapShift};
+                var automatic = new CheckBox {Text = "啟動後自動跟隨可輸入的文字欄", AutoSize = true, Checked = preferences.AutoActivate};
+                follow.Text = "手動啟用後跟隨文字欄";
+                follow.Visible = !automatic.Checked;
+                automatic.CheckedChanged += delegate { follow.Visible = !automatic.Checked; };
+                var spaceChoice = new NeoChoice("Space 功能", 175, preferences.SpacePages ? 0 : 1, "翻到下一頁", "提交選中字詞");
+                var commitChoice = new NeoChoice("提交選中字詞", 132, preferences.TabCommits ? 1 : 0, "Enter", "Tab");
+                var remember = new CheckBox {Text = "儲存這些設定到 Neo 資料夾", AutoSize = true, Enabled = !preferencesReadOnly};
+                var accept = new NeoButton(null) {Text = "套用", DialogResult = DialogResult.OK, AutoSize = true};
+                var cancel = new NeoButton(null) {Text = "取消", DialogResult = DialogResult.Cancel, AutoSize = true};
+                var actions = Row();
+                actions.Margin = new Padding(0, 9, 0, 0);
+                actions.Controls.Add(remember);
+                actions.Controls.Add(accept);
+                actions.Controls.Add(cancel);
+                panel.Controls.Add(Section("啟動與操作"));
+                panel.Controls.Add(automatic);
+                panel.Controls.Add(follow);
+                panel.Controls.Add(tapShift);
+                panel.Controls.Add(SettingsPair("Space 鍵", spaceChoice, "提交鍵", commitChoice));
+                panel.Controls.Add(new Label {Text = "Esc 收起候選窗 · Ctrl+Alt+J 暫停／恢復直接輸入", AutoSize = true});
+                panel.Controls.Add(Section("候選窗"));
+                panel.Controls.Add(SettingsPair("主題", themeChoices, "字級", fontChoice));
+                var complete = new CheckBox {Text = "只顯示完整筆畫碼", AutoSize = true, Checked = preferences.CompleteCodesOnly};
+                panel.Controls.Add(complete);
+                PopulateDictionarySettings(dialog, tools);
+                layout.Controls.Add(actions, 0, 3);
+                dialog.Controls.Add(layout);
+                dialog.AcceptButton = accept;
+                dialog.CancelButton = cancel;
+                StyleButtons(dialog);
+                if (preview != null)
+                {
+                    dialog.Opacity = 0;
+                    dialog.Show();
+                    using (var bitmap = new Bitmap(dialog.Width, dialog.Height))
+                    {
+                        dialog.DrawToBitmap(bitmap, new Rectangle(0, 0, dialog.Width, dialog.Height));
+                        bitmap.Save(preview, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    return;
+                }
+                if (dialog.ShowDialog() != DialogResult.OK) return;
+                preferences.Theme = darkTheme.Checked ? 1 : 0;
+                preferences.CandidateSize = fontChoice.SelectedIndex;
+                preferences.FollowFocus = follow.Checked;
+                preferences.TapShift = tapShift.Checked;
+                preferences.SpacePages = spaceChoice.SelectedIndex == 0;
+                preferences.TabCommits = commitChoice.SelectedIndex == 1;
+                preferences.AutoActivate = automatic.Checked;
+                preferences.CompleteCodesOnly = complete.Checked;
+                if (!remember.Checked) return;
+                try { preferences.Save(preferencesPath); }
+                catch (IOException) { MessageBox.Show("未能寫入設定。今次仍已套用。", "T9 Stroke Neo"); }
+                catch (UnauthorizedAccessException) { MessageBox.Show("未能寫入設定。今次仍已套用。", "T9 Stroke Neo"); }
+            }
+        }
+
+        private static FlowLayoutPanel SettingsPanel()
+        {
+            return new FlowLayoutPanel {Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Padding = new Padding(14, 3, 14, 10), AutoScroll = true};
+        }
+
+        private static FlowLayoutPanel SettingsPair(string first, Control firstChoice, string second, Control secondChoice)
+        {
+            var row = Row();
+            row.Controls.Add(new Label {Text = first, AutoSize = true, Margin = new Padding(3, 7, 3, 3)});
+            row.Controls.Add(firstChoice);
+            row.Controls.Add(new Label {Text = second, AutoSize = true, Margin = new Padding(9, 7, 3, 3)});
+            row.Controls.Add(secondChoice);
+            return row;
+        }
+
+        private void PopulateDictionarySettings(Form dialog, FlowLayoutPanel panel)
+        {
+            var input = new TextBox {Width = 240, MaxLength = 64, AccessibleName = "筆畫反查字詞",
+                BackColor = background, ForeColor = foreground};
+            var result = new TextBox {ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical,
+                Width = 480, Height = 82, AccessibleName = "筆畫反查結果", BackColor = background, ForeColor = foreground};
+            Action search = delegate
+            {
+                string text = input.Text.Trim();
+                result.Lines = ReverseRows(text).ToArray();
+                if (result.TextLength == 0) result.Text = text.Length == 0 ? "請輸入要查的字詞。" : "目前字庫未收錄這個字詞。";
+            };
+            input.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                search();
+            };
+            var searchRow = Row();
+            searchRow.Controls.Add(input);
+            searchRow.Controls.Add(CreateButton("查字", search, "search"));
+            var note = new Label {Text = DictionaryCount(), AutoSize = true};
+            var dataRow = Row();
+            dataRow.Controls.Add(CreateButton("載入字表", delegate { note.Text = ImportTable(dialog) ?? note.Text; }, "file"));
+            var remove = CreateButton("卸載個人字表", delegate {
+                UnloadPersonalTable();
+                note.Text = DictionaryCount();
+            });
+            dataRow.Controls.Add(remove);
+            dataRow.Controls.Add(CreateButton("字庫授權", delegate { ShowNotices(dialog); }));
+            var learner = new CheckBox {Text = "記住選字及接字", Checked = history.Enabled, Enabled = !disableLearning, AutoSize = true};
+            learner.CheckedChanged += delegate { history.Enabled = learner.Checked; SaveHistory(); };
+            panel.Controls.Add(Section("筆畫反查"));
+            panel.Controls.Add(searchRow);
+            panel.Controls.Add(result);
+            panel.Controls.Add(Section("本機字庫與學習"));
+            panel.Controls.Add(dataRow);
+            panel.Controls.Add(learner);
+            panel.Controls.Add(CreateButton("清除學習記錄", delegate
+            {
+                if (MessageBox.Show(dialog, "清除選字及接字記錄？", "T9 Stroke Neo", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                history.Clear(); SaveHistory();
+                note.Text = "已清除選字及接字記錄";
+            }, "reset"));
+            panel.Controls.Add(note);
+        }
+
+        internal List<string> PortableCandidates(string strokes, string previous)
+        {
+            return dictionary.Candidates(strokes, history.Enabled ? history.Counts : null, Suggestions(previous), preferences.CompleteCodesOnly);
+        }
+
+        internal string[] Suggestions(string previous)
+        {
+            return history.Suggest(previous, HongKongVocabulary.Suggest(previous))
+                .Where(word => dictionary.Codes(word).Count > 0).ToArray();
+        }
+
+        internal void LearnCommit(string previous, string word)
+        {
+            if (history.Record(previous, word) && historyPath != null && ++pendingHistory >= 10)
+                SaveHistory();
         }
 
         private static FlowLayoutPanel Row()
@@ -364,14 +508,7 @@ namespace T9StrokeNeo
         }
         private Label Section(string text)
         {
-            return new Label {Text = text, AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 12, 3, 3)};
-        }
-        private static void Populate(ComboBox selector, params string[] labels)
-        {
-            selector.DropDownStyle = ComboBoxStyle.DropDownList;
-            selector.Width = 115;
-            selector.Items.AddRange(labels);
-            selector.SelectedIndex = 0;
+            return new Label {Text = text, AutoSize = true, Font = sectionFont, Margin = new Padding(3, 12, 3, 3)};
         }
         private static void SetButton(Button button, string text, Action action)
         {
@@ -389,48 +526,17 @@ namespace T9StrokeNeo
 
         private static string ShowStrokes(string code) { return string.Concat(code.Select(key => Glyphs[key])); }
 
-        private void UpdateCandidateFont()
-        {
-            var previous = candidateFont;
-            candidateFont = new Font(Font.FontFamily, new[] {12, 15, 18}[size.SelectedIndex], FontStyle.Regular);
-            foreach (var choice in candidateButtons) choice.Font = candidateFont;
-            if (previous != null) previous.Dispose();
-            Render();
-        }
-
         private void ApplyTheme()
         {
-            bool dark = theme.SelectedIndex == 1;
+            bool dark = PrecisionDark;
             bool contrast = SystemInformation.HighContrast;
-            Color background = contrast ? SystemColors.Control : dark ? Color.FromArgb(42, 53, 65) : Color.FromArgb(243, 238, 230);
-            Color foreground = contrast ? SystemColors.ControlText : dark ? Color.FromArgb(239, 242, 240) : Color.FromArgb(40, 55, 62);
-            Color panel = contrast ? SystemColors.Window : dark ? Color.FromArgb(53, 67, 81) : Color.FromArgb(253, 249, 241);
-            BackColor = background;
-            ForeColor = foreground;
-            sidebar.BackColor = contrast ? SystemColors.Control : dark ? Color.FromArgb(49, 62, 75) : Color.FromArgb(231, 236, 232);
-            foreach (var field in new[] {output, lookup}) { field.BackColor = panel; field.ForeColor = foreground; }
-            foreach (var selector in new[] {theme, size}) { selector.BackColor = panel; selector.ForeColor = foreground; }
-            candidateSurface = contrast ? SystemColors.Window : dark ? Color.FromArgb(47, 76, 91) : Color.FromArgb(207, 224, 221);
-            candidateText = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(242, 245, 241) : Color.FromArgb(33, 60, 63);
-            activeSurface = contrast ? SystemColors.Highlight : dark ? Color.FromArgb(97, 82, 70) : Color.FromArgb(250, 222, 189);
-            activeText = contrast ? SystemColors.HighlightText : dark ? Color.FromArgb(255, 239, 218) : Color.FromArgb(77, 47, 30);
-            accent = contrast ? SystemColors.HighlightText : dark ? Color.FromArgb(246, 187, 127) : Color.FromArgb(165, 84, 55);
+            background = contrast ? SystemColors.Control : dark ? Color.FromArgb(23, 37, 41) : Color.FromArgb(243, 238, 230);
+            foreground = contrast ? SystemColors.ControlText : dark ? Color.FromArgb(239, 242, 240) : Color.FromArgb(40, 55, 62);
+            candidateSurface = contrast ? SystemColors.Window : dark ? Color.FromArgb(35, 48, 53) : Color.FromArgb(207, 224, 221);
             controlFill = contrast ? SystemColors.Control : dark ? Color.FromArgb(58, 76, 89) : Color.FromArgb(249, 247, 237);
             controlBorder = contrast ? SystemColors.ControlDark : dark ? Color.FromArgb(119, 146, 151) : Color.FromArgb(174, 193, 184);
             controlHover = contrast ? SystemColors.ControlLight : dark ? Color.FromArgb(74, 98, 109) : Color.FromArgb(218, 234, 224);
             controlIcon = contrast ? SystemColors.ControlText : dark ? Color.FromArgb(159, 221, 218) : Color.FromArgb(35, 101, 100);
-            StyleButtons(this);
-            candidatePanel.BackColor = candidateSurface;
-            candidateBar.BackColor = candidateSurface;
-            composition.ForeColor = candidateText;
-            foreach (var arrow in new[] {prev, next})
-            {
-                arrow.FlatStyle = FlatStyle.Flat;
-                arrow.FlatAppearance.BorderSize = 0;
-                arrow.BackColor = candidateSurface;
-                arrow.ForeColor = candidateText;
-            }
-            Render();
         }
 
         private void StyleButtons(Control root)
@@ -438,303 +544,78 @@ namespace T9StrokeNeo
             foreach (Control child in root.Controls)
             {
                 var button = child as NeoButton;
-                if (button != null) button.Palette(controlFill, controlBorder, controlHover, ForeColor, controlIcon);
+                if (button != null) button.Palette(controlFill, controlBorder, controlHover, foreground, controlIcon);
                 else StyleButtons(child);
             }
         }
 
-        private void Render()
-        {
-            composition.Text = query.Length == 0 ? (candidates.Count == 0 ? "等待筆畫" : "聯想") :
-                query.Length > 20 ? query.Length + " 筆 · " + query.ToUpperInvariant() : ShowStrokes(query) + "  " + query.ToUpperInvariant();
-            int start = page * StrokeDictionary.PageSize;
-            int pages = (candidates.Count + StrokeDictionary.PageSize - 1) / StrokeDictionary.PageSize;
-            candidateBar.SuspendLayout();
-            for (int i = 0; i < candidateButtons.Length; i++)
-            {
-                var button = candidateButtons[i];
-                int index = start + i;
-                bool enabled = index < candidates.Count;
-                button.Visible = enabled;
-                var column = candidateBar.ColumnStyles[i];
-                column.SizeType = enabled ? SizeType.Percent : SizeType.Absolute;
-                if (!enabled) { column.Width = 0; continue; }
-                Color ink = index == active ? activeText : candidateText;
-                button.Display(((i + 1) % StrokeDictionary.PageSize).ToString(), candidates[index], index == active,
-                    ink, Color.FromArgb((ink.R * 4 + candidateSurface.R) / 5,
-                    (ink.G * 4 + candidateSurface.G) / 5, (ink.B * 4 + candidateSurface.B) / 5),
-                    accent, candidateSurface, activeSurface);
-                column.Width = button.DesiredWidth();
-            }
-            candidateBar.ResumeLayout();
-            pageLabel.Text = pages == 0 ? (query.Length == 0 ? "候選字會在這裏顯示" : "沒有符合的字詞") :
-                string.Format("第 {0}／{1} 頁 · {2:N0} 項", page + 1, pages, candidates.Count);
-            prev.Enabled = page > 0;
-            next.Enabled = page + 1 < pages;
-            mode.Text = chinese ? "中" : "英";
-        }
-
-        private string PreviousText()
-        {
-            int end = output.SelectionStart;
-            return output.Text.Substring(Math.Max(0, end - 4), Math.Min(4, end));
-        }
-
-        private string[] Context()
-        {
-            string previous = PreviousText();
-            return history.Suggest(previous, HongKongVocabulary.Suggest(previous))
-                .Where(word => dictionary.Codes(word).Count > 0).ToArray();
-        }
-
-        private void RefreshSuggestions()
-        {
-            if (query.Length == 0 && candidates.Count > 0) candidates = Context().ToList();
-            Search();
-        }
-
         private void SaveHistory()
         {
+            if (historyPath == null) return;
             try { history.Save(historyPath); pendingHistory = 0; }
-            catch (IOException) { status.Text = "未能寫入本機選字記憶。"; }
-            catch (UnauthorizedAccessException) { status.Text = "未能寫入本機選字記憶。"; }
+            catch (IOException) { DowngradeStorage(); }
+            catch (UnauthorizedAccessException) { DowngradeStorage(); }
         }
 
-        private void Search()
+        private void DowngradeStorage()
         {
-            if (query.Length > 0) candidates = dictionary.Candidates(query, history.Enabled ? history.Counts : null, Context(), exact.Checked);
-            page = active = 0;
-            Render();
-        }
-        private void Reset()
-        {
-            query = "";
-            candidates.Clear();
-            Search();
-        }
-        private void AddStroke(char key)
-        {
-            chinese = true;
-            if (key == 'p' || query == "p") query = "";
-            if (query.Length < StrokeDictionary.MaximumCodeLength) query += key;
-            Search();
-        }
-        private void ToggleMode() { chinese = !chinese; Reset(); output.Focus(); }
-        private void MovePage(int delta)
-        {
-            int last = Math.Max(0, (candidates.Count - 1) / StrokeDictionary.PageSize);
-            page = Math.Max(0, Math.Min(page + delta, last));
-            active = page * StrokeDictionary.PageSize;
-            Render();
-        }
-        private void SelectCandidate(int index)
-        {
-            if (index >= candidates.Count) return;
-            string word = candidates[index];
-            string previous = PreviousText();
-            output.SelectedText = word;
-            bool save = history.Record(previous, word) && ++pendingHistory >= 10;
-            query = "";
-            candidates.Clear();
-            candidates.AddRange(Context());
-            Search();
-            status.Text = "已輸入 " + word;
-            if (save) SaveHistory();
-            output.Focus();
+            historyPath = null;
+            pendingHistory = 0;
+            historyStatus = "儲存不可用 · 本次改用唯讀";
         }
 
-        protected override bool ProcessCmdKey(ref Message message, Keys keys)
+        internal IEnumerable<string> ReverseRows(string text)
         {
-            if (!output.Focused || !HandleCompositionKey(keys)) return base.ProcessCmdKey(ref message, keys);
-            return true;
-        }
-
-        private bool HandleCompositionKey(Keys keys)
-        {
-            if (keys == (Keys.Control | Keys.Space)) { ToggleMode(); return true; }
-            if (!chinese || (keys & Keys.Modifiers) != Keys.None) return false;
-            char character = char.ToLowerInvariant((char)(int)keys);
-            if (keys >= Keys.A && keys <= Keys.Z && Glyphs.ContainsKey(character)) { AddStroke(character); return true; }
-            if (query.Length == 0 && candidates.Count == 0) return false;
-            if (keys >= Keys.D0 && keys <= Keys.D9)
-            {
-                int digit = keys - Keys.D0;
-                SelectCandidate(page * StrokeDictionary.PageSize + (digit + 9) % 10);
-                return true;
-            }
-            switch (keys)
-            {
-                case Keys.Space:
-                case Keys.Enter: SelectCandidate(active); return true;
-                case Keys.Escape: Reset(); return true;
-                case Keys.Back:
-                    if (query.Length == 0) return false;
-                    query = query.Substring(0, query.Length - 1);
-                    candidates.Clear();
-                    Search();
-                    return true;
-                case Keys.OemMinus:
-                case Keys.PageUp: MovePage(-1); return true;
-                case Keys.Oemplus:
-                case Keys.PageDown: MovePage(1); return true;
-                case Keys.Up:
-                case Keys.Down:
-                    if (candidates.Count == 0) return true;
-                    active = Math.Max(0, Math.Min(candidates.Count - 1, active + (keys == Keys.Down ? 1 : -1)));
-                    page = active / StrokeDictionary.PageSize;
-                    Render();
-                    return true;
-                default: return false;
-            }
-        }
-
-        private void SetDictionary(StrokeDictionary nextDictionary)
-        {
-            dictionary = nextDictionary;
-            countLabel.Text = string.Format("{0:N0} 個字詞", dictionary.WordCount);
-            Reset();
-            if (lookup.TextLength > 0) ShowReverse();
-        }
-
-        private void ShowReverse()
-        {
-            while (reverseBar.Controls.Count > 0) reverseBar.Controls[0].Dispose();
-            string text = lookup.Text.Trim();
             var codes = dictionary.Codes(text);
-            if (codes.Count == 0)
-            {
-                string[] glyphs = HongKongVocabulary.Elements(text).ToArray();
-                if (glyphs.Length > 1)
-                {
-                    foreach (string glyph in glyphs.Take(8))
-                    {
-                        var glyphCodes = dictionary.Codes(glyph);
-                        if (glyphCodes.Count > 0) AddReverseCode(glyph, glyphCodes[0], glyph + " " + glyphCodes[0].ToUpperInvariant());
-                    }
-                    if (reverseBar.Controls.Count > 0) return;
-                }
-                reverseBar.Controls.Add(new Label {AutoSize = true, Text = text.Length == 0 ? "請輸入要查的字詞。" : "目前字庫未收錄這個字詞。"});
-                return;
-            }
-            foreach (string code in codes) AddReverseCode(text, code, code.ToUpperInvariant());
+            if (codes.Count > 0) return codes.Select(code => ShowStrokes(code) + "  " + code.ToUpperInvariant());
+            return HongKongVocabulary.Elements(text).Take(8).SelectMany(word =>
+                dictionary.Codes(word).Take(1).Select(code => word + "  " + ShowStrokes(code) + "  " + code.ToUpperInvariant()));
         }
 
-        private void AddReverseCode(string text, string code, string label)
-        {
-            var choice = CreateButton(label, delegate {
-                chinese = true; query = code; Search();
-                int index = candidates.IndexOf(text);
-                if (index >= 0) { active = index; page = index / StrokeDictionary.PageSize; Render(); }
-                output.Focus();
-            });
-            choice.AccessibleDescription = ShowStrokes(code) + "。按下試打。";
-            choice.MaximumSize = new Size(229, 0);
-            reverseBar.Controls.Add(choice);
-            ((NeoButton)choice).Palette(controlFill, controlBorder, controlHover, ForeColor, controlIcon);
-        }
+        private string DictionaryCount() { return string.Format("{0:N0} 個字詞", dictionary.WordCount); }
 
-        private void ImportTable()
+        private void UnloadPersonalTable() { dictionary = builtInDictionary; }
+
+        private string ImportTable(IWin32Window owner)
         {
             using (var picker = new OpenFileDialog {Filter = "Yong 字表 (*.txt)|*.txt", CheckFileExists = true, RestoreDirectory = true})
             {
-                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                if (picker.ShowDialog(owner) != DialogResult.OK) return null;
                 try
                 {
                     if (new FileInfo(picker.FileName).Length > 8 * 1024 * 1024) throw new InvalidDataException("檔案超過 8 MB。");
                     List<Entry> personal;
                     using (var reader = new StreamReader(picker.FileName, new UTF8Encoding(false, true)))
                         personal = StrokeDictionary.ReadPersonal(reader);
-                    SetDictionary(new StrokeDictionary(personal.Concat(builtIn)));
-                    unload.Enabled = true;
-                    status.Text = string.Format("已載入 {0:N0} 筆個人資料。", personal.Count);
+                    dictionary = new StrokeDictionary(personal.Concat(builtIn));
+                    return string.Format("已載入 {0:N0} 筆個人資料。", personal.Count);
                 }
-                catch (Exception ex) { status.Text = "載入失敗。" + ex.Message; }
+                catch (IOException ex) { return "載入失敗。" + ex.Message; }
+                catch (InvalidDataException ex) { return "載入失敗。" + ex.Message; }
+                catch (UnauthorizedAccessException ex) { return "載入失敗。" + ex.Message; }
+                catch (DecoderFallbackException ex) { return "載入失敗。" + ex.Message; }
             }
         }
 
-        private void CopyOutput()
-        {
-            if (output.TextLength == 0) { status.Text = "文字區是空的。"; return; }
-            try { Clipboard.SetText(output.Text); status.Text = "已複製文字"; }
-            catch (System.Runtime.InteropServices.ExternalException) { output.SelectAll(); output.Focus(); status.Text = "請按 Ctrl＋C 複製。"; }
-        }
-
-        private void ShowNotices()
+        private void ShowNotices(IWin32Window owner)
         {
             using (var dialog = new Form {Text = "字庫來源與授權", Width = 700, Height = 545, StartPosition = FormStartPosition.CenterParent})
             {
-                var text = new TextBox {Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Font};
+                var text = new TextBox {Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = font};
                 using (var notices = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("StrokeNotices")))
                 using (var license = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("StrokeLicense")))
                     text.Text = (notices.ReadToEnd() + "\n\n" + license.ReadToEnd()).Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
                 dialog.Controls.Add(text);
-                dialog.ShowDialog(this);
+                dialog.ShowDialog(owner);
             }
         }
 
-        internal void CheckInteractions()
+        public void Dispose()
         {
-            HandleCompositionKey(Keys.O);
-            HandleCompositionKey(Keys.J);
-            HandleCompositionKey(Keys.D1);
-            Program.Require(output.Text == "人", "Numeric input workflow");
-            HandleCompositionKey(Keys.P);
-            HandleCompositionKey(Keys.Oemplus);
-            HandleCompositionKey(Keys.D1);
-            Program.Require(output.Text == "人；", "Paging workflow");
-            lookup.Text = "龘";
-            ShowReverse();
-            Program.Require(reverseBar.Controls.Count > 0, "Reverse lookup controls");
-            var codeButton = (Button)reverseBar.Controls[0];
-            Program.Require(codeButton.Text.Length >= 45, "Reverse lookup long code");
-            codeButton.PerformClick();
-            Program.Require(query.Length >= 45 && candidates[active] == "龘", "Clickable reverse lookup");
-            HandleCompositionKey(Keys.Space);
-            Program.Require(output.Text.EndsWith("龘", StringComparison.Ordinal), "Long code commits");
-            output.Text = "今晚";
-            output.SelectionStart = output.TextLength;
-            Program.Require(Context().SequenceEqual(new[] {"有", "冇", "去", "見"}), "Caret context");
-            lookup.Text = "圖標和按";
-            ShowReverse();
-            Program.Require(reverseBar.Controls.Count == 4, "Reverse lookup decomposes unlisted phrase");
-            theme.SelectedIndex = 1;
-            size.SelectedIndex = 2;
-            Program.Require(output.Width > 400 && output.Height > 220 && candidatePanel.Height < output.Height &&
-                next.Parent.Parent == candidatePanel, "Compact candidate layout and editor height");
-            query = "uj";
-            Search();
-            PerformLayout();
-            Program.Require(candidateButtons.All(button => button.Visible) &&
-                candidateButtons.Select(button => button.Top).Distinct().Count() == 1, "Ten candidates in a single row");
-        }
-
-        internal void SaveTestPreview(string path)
-        {
-            theme.SelectedIndex = 0;
-            size.SelectedIndex = 0;
-            output.Text = "今晚有冇時間？\r\n我啱啱搵到個按鈕。";
-            output.SelectionStart = output.TextLength;
-            lookup.Text = "按鈕";
-            ShowReverse();
-            query = "uj";
-            Search();
-            PerformLayout();
-            ApplyTheme();
-            using (var bitmap = new Bitmap(Width, Height))
-            {
-                DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height));
-                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-            }
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            if (disposing)
-            {
-                if (candidateFont != null) candidateFont.Dispose();
-                candidateHint.Dispose();
-            }
+            if (pendingHistory > 0) SaveHistory();
+            Icon.Dispose();
+            sectionFont.Dispose();
+            font.Dispose();
         }
     }
 }

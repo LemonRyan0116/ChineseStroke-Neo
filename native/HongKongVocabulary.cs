@@ -7,7 +7,22 @@ namespace T9StrokeNeo
 {
     internal static class HongKongVocabulary
     {
-        private const string Everyday = "一二三十人入八大中小你我他她今明昨晚早日月有冇龍呀係唔佢哋咗嘅喺嚟呢嘢啲㗎攞屌龘𨋢知好對嘩不多謝問廣東港香打機正字川水木口山土工是的了在來去上下一家";
+        private const string Everyday = "一二三十人入八大中小你我他她今明昨晚早日月有冇龍呀係唔佢哋咗嘅喺嚟呢嘢啲㗎攞屌𨋢知好對嘩不多謝問廣東港香打機正字川水木口山土工是的了在來去上下一家";
+        // Project-authored seed for an empty typing history, ordered for everyday Hong Kong usage.
+        private const string Common =
+            "個得到想話看做很會要可那這都就而也同又只給過讓從向為用著所但因如最能還已經沒" +
+            "吧嗎啊喂喎囉噉啱嗰咁嘥啩喊瞓餸餓飽杯碗碟粥麵飯菜肉魚蛋雞豬牛茶奶果糖鹽油" +
+            "買賣錢貴平借還送收跟找走坐站行跑等帶拿放提抽拉搬裝開關停轉揀寫讀聽睇講說" +
+            "門窗床房間屋樓梯廁浴洗手面頭腳眼耳鼻牙心身衣褲鞋袋衫帽雨冷熱風晴暖涼雪" +
+            "巴車船路街巷城村區橋線亭園場店舖茶餐廳商場超市學校班書課室堂鐘考試作業" +
+            "事數名姓叫先後前後左右內外遠近高低長短新舊清楚簡單容易難快慢急忙靜嘈" +
+            "問答請確實認記忘改加減換選打開用關始完結束順序候其餘特別其實可能應該" +
+            "今日今晚聽日尋日朝早晏晝黃昏夜時分休息假期星期年歲日期每次下次平時" +
+            "父母爸媽哥姐弟妹公婆爺奶仔女男同學老師朋友客人醫生護士同事老闆職員" +
+            "真假黑白紅藍青綠黃橙紫灰深淺薄厚圓方乾濕軟硬重輕甜酸苦辣鹹淡香臭" +
+            "病痛藥醫院安全小心行李旅行活動遊戲畫圖影片相聲音電腦手機程式系統網絡訊息" +
+            "表記錄資料設定搜尋查找輸入詞語文字語言廣東話繁體簡體常見頻率方案問題結果" +
+            "幫忙答應繼續容易清楚原因方法事情需要開始準備完成處理決定選擇比較然後隱藏私隱躲避";
         private const string Phrases = @"
 今 晚 日 朝 次 年
 按 鈕 掣 鍵 住 照
@@ -56,6 +71,22 @@ namespace T9StrokeNeo
 今晚 有 冇 去 見
 有冇 時間 空
 我哋 一齊 去
+我很 好 想 喜歡
+很好 呀 啦 睇 玩
+我都 係 想 得 有
+可唔 可以 可以先
+唔使 客氣 急 擔心
+辛苦 晒 你
+尋 日 晚
+聽日 見 去 返工
+收 工 到 到啦
+收工 未 食飯 去
+等陣 見 再講
+買 嘢 餸 飛
+飲茶 先 啦
+搞 掂 錯 笑
+多謝 晒 你
+早 晨 唞 上
 你哋 幾時 去
 晚 安 飯 上
 食 飯 嘢 早餐 晚飯
@@ -86,6 +117,9 @@ namespace T9StrokeNeo
 設 定 計 置
 切 換
 選 字 擇 取
+隱 藏 私 密
+藏 身 起
+私 隱 人
 常 用 見
 生 活 僻
 同 意 學 事
@@ -107,6 +141,7 @@ namespace T9StrokeNeo
         static HongKongVocabulary()
         {
             foreach (var glyph in Elements(Everyday)) AddPriority(glyph);
+            foreach (var glyph in Elements(Common)) AddPriority(glyph);
             foreach (string line in Phrases.Split(new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries))
             {
                 var fields = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
@@ -136,8 +171,17 @@ namespace T9StrokeNeo
         {
             if (string.IsNullOrEmpty(text)) return new string[0];
             string[] results;
-            if (text.Length >= 2 && Followers.TryGetValue(text.Substring(text.Length - 2), out results)) return results;
-            return Followers.TryGetValue(text.Substring(text.Length - 1), out results) ? results : new string[0];
+            string[] tail = Elements(ContextTail(text)).ToArray();
+            if (tail.Length == 0) return new string[0];
+            if (tail.Length == 2 && Followers.TryGetValue(string.Concat(tail), out results)) return results;
+            return Followers.TryGetValue(tail[tail.Length - 1], out results) ? results : new string[0];
+        }
+
+        internal static string ContextTail(string text)
+        {
+            var elements = Elements(text).Reverse().TakeWhile(glyph => !char.IsPunctuation(glyph, 0) &&
+                !char.IsWhiteSpace(glyph, 0)).Take(2).Reverse();
+            return string.Concat(elements);
         }
 
         internal static int Rank(string word)
@@ -146,14 +190,20 @@ namespace T9StrokeNeo
             return Priorities.TryGetValue(word, out rank) ? rank : int.MaxValue;
         }
 
-        internal static int MatchTier(string word, bool exact, int queryLength, int seen, int context)
+        internal static int MatchTier(string word, bool exact, int remaining, int queryLength, int seen, int context, bool frequent)
         {
             if (word.Length > 0 && char.IsPunctuation(word, 0)) return 0;
-            bool familiar = Rank(word) != int.MaxValue || seen > 0 || context != int.MaxValue;
+            bool familiar = Rank(word) != int.MaxValue || seen > 0 || context != int.MaxValue || frequent;
             if (exact && familiar) return 0;
-            if (queryLength <= 6 && familiar && !exact) return 1;
             if (Simplified.Contains(word)) return exact ? 4 : 5;
-            return exact ? 2 : 3;
+            if (exact)
+            {
+                bool extension = word.Length == 2 && char.IsSurrogatePair(word, 0) ||
+                    word.Length == 1 && word[0] >= '\u3400' && word[0] <= '\u4dbf';
+                return extension ? 5 : 2;
+            }
+            if (familiar && (queryLength <= 3 || remaining <= 4)) return 1;
+            return familiar ? 3 : 6;
         }
     }
 }

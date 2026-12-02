@@ -60,15 +60,17 @@ namespace T9StrokeNeo
         private sealed class Candidate
         {
             internal string Word;
-            internal bool Exact;
             internal int Order;
             internal int Seen;
             internal int CommonRank;
             internal int ContextRank;
             internal int Tier;
+            internal int Remaining;
+            internal int CorpusFrequency;
         }
 
-        internal List<string> Candidates(string query, IDictionary<string, int> counts, string[] context = null, bool exactOnly = false)
+        internal List<string> Candidates(string query, IDictionary<string, int> counts, string[] context = null,
+            bool exactOnly = false, IDictionary<string, int> corpus = null)
         {
             if (query.Length == 0) return new List<string>();
             int wildcard = query.IndexOf('l');
@@ -88,19 +90,25 @@ namespace T9StrokeNeo
                 bool exact = query.Length == entry.Code.Length;
                 if (exactOnly && !exact) continue;
                 Candidate previous;
-                if (found.TryGetValue(entry.Word, out previous) && (!exact || previous.Exact)) continue;
+                int remaining = entry.Code.Length - query.Length;
+                if (found.TryGetValue(entry.Word, out previous) && previous.Remaining <= remaining) continue;
                 int seen = 0;
                 if (counts != null) counts.TryGetValue(entry.Word, out seen);
+                int frequency = 0;
+                if (corpus != null) corpus.TryGetValue(entry.Word, out frequency);
                 int position = context == null ? -1 : Array.IndexOf(context, entry.Word);
                 int contextRank = position < 0 ? int.MaxValue : position;
                 found[entry.Word] = new Candidate {
-                    Word = entry.Word, Exact = exact, Order = order, Seen = seen,
+                    Word = entry.Word, Order = order, Seen = seen,
                     CommonRank = HongKongVocabulary.Rank(entry.Word), ContextRank = contextRank,
-                    Tier = HongKongVocabulary.MatchTier(entry.Word, exact, query.Length, seen, contextRank)
+                    Remaining = remaining,
+                    CorpusFrequency = frequency,
+                    Tier = HongKongVocabulary.MatchTier(entry.Word, exact, remaining, query.Length, seen, contextRank, frequency >= 3)
                 };
             }
             return found.Values.OrderBy(row => row.Tier).ThenBy(row => row.ContextRank).ThenByDescending(row => row.Seen)
-                .ThenBy(row => row.CommonRank).ThenBy(row => row.Order).Select(row => row.Word).ToList();
+                .ThenByDescending(row => row.CorpusFrequency)
+                .ThenBy(row => row.CommonRank).ThenBy(row => row.Remaining).ThenBy(row => row.Order).Select(row => row.Word).ToList();
         }
 
         internal static List<Entry> LoadBuiltIn()
