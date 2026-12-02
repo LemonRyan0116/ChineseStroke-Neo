@@ -16,7 +16,7 @@ python native/build.py --download
 
 建置會下載指定版本的上游字庫並核對 Git blob SHA。已有該版本，可將 `--download` 改為本機字庫路徑。完成後產生 `T9-Stroke-Neo-0.5.exe`。
 
-公開原始碼預覽僅提供 Neo 桌面程式及設計資產。Alex／Yong 套件和原碼表、Neo 的使用者字表及選字記憶不包含在內。上游字庫資料與授權資料見 [第三方資料](native/THIRD_PARTY_NOTICES.md)。Neo 自行撰寫部分的專案授權尚待選定。
+Neo 原創程式碼採用 [MIT License](LICENSE)。字庫授權見 [第三方資料](native/THIRD_PARTY_NOTICES.md)。
 
 ## Windows 免安裝版 0.4
 
