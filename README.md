@@ -1,5 +1,7 @@
 # T9 Stroke Neo
 
+[下載 0.5.5 Windows 免安裝版](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/tag/v0.5.5)
+
 ## Windows 免安裝版 0.5
 
 0.5 加入 Neo 自己的筆畫圖示，適用於 EXE、視窗標題和工作列。每頁十個候選保持同一行，數字與字詞分開顯示。較長字詞在窄窗可把滑鼠移到候選上看全稱。
