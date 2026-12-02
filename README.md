@@ -1,38 +1,46 @@
 # T9 Stroke Neo
 
-香港繁體及粵語筆畫輸入工具，適用於 Windows 11。雙擊啟動，離線組字。0.5.5 驗收版可在支援的外部文字欄選字。
+Windows 11 免安裝筆畫輸入工具，支援繁體中文、粵語常用字同接字聯想。解壓即用，離線組字。
 
-## 怎樣用
+[下載 0.5.5 Windows 免安裝版](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/download/v0.5.5/T9-Stroke-Neo-0.5.5-Windows.zip) · [版本更新](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/tag/v0.5.5) · [查看 0.5.5 原始碼](https://github.com/LemonRyan0116/ChineseStroke-Neo/tree/v0.5.5)
 
-雙擊 `T9-Stroke-Neo-0.5.5-portable.exe` 後，Neo 在系統匣待命。點進可輸入的文字欄即可開始。輸入 `O J 1` 可試打「人」。設定可關閉自動啟用。
+## 試打一分鐘
+
+1. 解壓 ZIP，雙擊 `T9-Stroke-Neo-0.5.5-portable.exe`。Neo 會喺系統匣待命。
+2. 點入支援嘅文字欄，依次按 `O J 1` 試打「人」。想打「冇」，按 `U O I K` 再揀候選。
+3. 遇到唔識拆嘅字，到系統匣或候選窗齒輪打開設定，用「筆畫反查」查「喺」、「攞」或「𨋢」。
+
+## 預設快捷鍵
 
 | 按鍵 | 功能 |
 |---|---|
 | `U I O J K` | 橫、豎、撇、點／捺、折 |
-| `L`／`P` | 萬用筆畫／標點 |
-| `1–9`／`0`，或 `Enter` | 選字／提交高亮項 |
-| `Space`，或 `-`／`=` | 翻頁 |
+| `L`／`P` | 代替一筆／標點 |
+| 上排 `1–9`／`0` | 按候選編號選字 |
+| `↑`／`↓`、`Enter` | 移動選擇、輸入目前候選 |
+| `Space` 或 `-`／`=` | 翻頁 |
 | 單按 `Shift` | 切換中英文 |
 | `Esc` | 取消組字、收起候選窗 |
 | `Ctrl+Alt+J` | 暫停／恢復直接輸入 |
 
-從系統匣或候選窗齒輪打開設定，可選淺色或深色主題、調整字級及提交鍵，亦可筆畫反查或載入個人字表。候選窗在開始組字時出現，提交後有聯想才會繼續顯示。拖動「中」可在本欄暫時移動候選窗。
-
-選字及接字記憶預設只在當次執行期間使用。勾選儲存設定後，主題和鍵位會寫入 EXE 所在資料夾。可用 `--read-only` 禁止寫入，或用 `--no-learning` 停用學習；只有以 `--portable-write` 啟動才會寫入選字記憶。
+設定可調整深淺色、字級同選字鍵，亦可載入個人字表。選字及接字記憶預設只在當次執行期間使用。以 `--portable-write` 啟動可寫入記憶，以 `--no-learning` 啟動可停用學習。
 
 ## 建置與測試
 
-在 Windows 上使用 Python 3 和 .NET Framework C# 編譯器。
+在 Windows 使用 Python 3 同 .NET Framework C# 編譯器。從 [v0.5.5 原始碼](https://github.com/LemonRyan0116/ChineseStroke-Neo/tree/v0.5.5) 執行：
 
 ```powershell
 python native/build.py --download
 Start-Process .\T9-Stroke-Neo-0.5.5-portable.exe -ArgumentList @('--self-test', 'neo-test.txt') -Wait
 ```
 
-建置腳本核對上游字庫的 Git blob SHA。已有相同版本的碼表時，可用本機路徑取代 `--download`。外部文字欄相容性按應用程式測試。需註冊的 Windows TSF 模式另有開發安排。
-
-[便攜架構與驗收](docs/PORTABLE.md) · [排序與聯想評估](docs/RANKING.md) · [TSF 開發安排](native/TSF.md)
+[便攜架構與驗收](https://github.com/LemonRyan0116/ChineseStroke-Neo/blob/v0.5.5/docs/PORTABLE.md) · [排序與聯想評估](https://github.com/LemonRyan0116/ChineseStroke-Neo/blob/v0.5.5/docs/RANKING.md) · [TSF 開發安排](https://github.com/LemonRyan0116/ChineseStroke-Neo/blob/v0.5.5/native/TSF.md)
 
 ## 授權
 
-Neo 自行撰寫的程式、文件及設計資產以 [MIT License](LICENSE) 提供，可修改、再發佈及商用，須保留版權與授權聲明。Rime Stroke 字碼及其衍生資料沿用各自上游條款，詳見[第三方來源及授權](native/THIRD_PARTY_NOTICES.md)。Alex 的 T9 筆劃及 Yong 提供操作參考。
+Neo 原創程式碼採用 [MIT License](LICENSE)。字庫授權見 [第三方資料](native/THIRD_PARTY_NOTICES.md)。
+
+## 參考資料與靈感來源
+
+- [Alex 的 T9 筆劃輸入法](https://t9input.blogspot.com/2019/06/windows-t9.html) 提供早期筆畫輸入操作嘅參考。
+- [Rime Stroke](https://github.com/rime/rime-stroke) 提供 Neo 使用嘅上游筆畫碼表。
