@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="216" viewBox="0 0 1040 216" role="img" aria-labelledby="title">
+  <title id="title">五種筆畫 · Five strokes</title>
+  <rect width="1040" height="216" rx="22" fill="#141e24"/>
+  <g fill="#223139" stroke="#42565c">
+    <rect x="16" y="16" width="192" height="184" rx="16"/><rect x="220" y="16" width="192" height="184" rx="16"/>
+    <rect x="424" y="16" width="192" height="184" rx="16"/><rect x="628" y="16" width="192" height="184" rx="16"/>
+    <rect x="832" y="16" width="192" height="184" rx="16"/>
+  </g>
+  <g fill="none" stroke="#92e5d5" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M72 78h80"/><path d="M316 41v74"/><path d="M553 45q-15 44-68 70"/>
+    <path d="M685 45q24 45 77 70"/><path d="M889 52h77v60"/>
+  </g>
+  <g font-family="Segoe UI, sans-serif" font-size="33" font-weight="650" text-anchor="middle" fill="#f1f5f5">
+    <text x="112" y="158">U</text><text x="316" y="158">I</text><text x="520" y="158">O</text>
+    <text x="724" y="158">J</text><text x="928" y="158">K</text>
+  </g>
+  <g font-family="Microsoft JhengHei UI, sans-serif" font-size="16" text-anchor="middle" fill="#c6d4d7">
+    <text x="112" y="185">橫</text><text x="316" y="185">豎</text><text x="520" y="185">撇</text>
+    <text x="724" y="185">點／捺</text><text x="928" y="185">折</text>
+  </g>
+</svg>

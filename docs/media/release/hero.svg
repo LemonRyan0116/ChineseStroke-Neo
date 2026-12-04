@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="308" viewBox="0 0 1040 308" role="img" aria-labelledby="title description">
+  <title id="title">ChineseStroke Neo</title>
+  <desc id="description">Precision in Every Stroke. Windows portable input, version 0.6.0-beta.1 local review.</desc>
+  <rect x="1" y="1" width="1038" height="306" rx="26" fill="#141e24" stroke="#3b5055" stroke-width="2"/>
+  <path id="cn-continuous-stroke" d="M109 30 C84 6 43 13 30 43 C10 91 63 112 94 79 L127 40 Q133 32 141 43 L179 83 Q187 94 191 78 L205 21" fill="none" stroke="#92E5D5" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" transform="translate(437 22) scale(.74)"/>
+  <g text-anchor="middle" font-family="Segoe UI, sans-serif">
+    <text x="520" y="147" font-size="54" font-weight="650" fill="#f1f5f5">ChineseStroke<tspan fill="#92E5D5" font-style="italic"> Neo</tspan></text>
+    <text x="520" y="188" font-size="20" fill="#a5d9d2">Precision in Every Stroke.</text>
+    <text x="520" y="220" font-size="17" fill="#c7d4d7">每一筆，皆精準。</text>
+    <g font-size="15" font-weight="600">
+      <rect x="275" y="249" width="116" height="36" rx="18" fill="#25353b"/>
+      <text x="333" y="272" fill="#eef5f5">Windows</text>
+      <rect x="403" y="249" width="234" height="36" rx="18" fill="#2d4848"/>
+      <text x="520" y="272" fill="#b5ecdf">0.6.0-beta.1 · Local review</text>
+      <rect x="649" y="249" width="116" height="36" rx="18" fill="#25353b"/>
+      <text x="707" y="272" fill="#eef5f5">Portable</text>
+    </g>
+  </g>
+</svg>
