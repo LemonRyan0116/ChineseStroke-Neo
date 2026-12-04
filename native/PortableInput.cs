@@ -11,15 +11,26 @@ namespace T9StrokeNeo
     // The global shortcut is idle by default. A verified target is required for every hook.
     internal sealed class PortableInput : NativeWindow, IDisposable
     {
-        private const int Shortcut = 1, WmHotkey = 0x0312, WmKeyDown = 0x0100, WmKeyUp = 0x0101;
+        private const int WmHotkey = 0x0312, WmKeyDown = 0x0100, WmKeyUp = 0x0101;
         private const int WmSysKeyDown = 0x0104, WmSysKeyUp = 0x0105;
         private const int WhKeyboardLl = 13, LlkhfInjected = 0x10;
         private const uint ModAlt = 1, ModControl = 2, ModNoRepeat = 0x4000;
+#if NEO_RUNTIME_DIAGNOSTICS
+        private const int RuntimeDiagnosticCookie = 0x4E454F02;
+        internal static int RuntimeDiagnosticHostPid = 0;
+        internal static int RuntimeDiagnosticHandled;
+#endif
         private const string StrokeKeys = "uiojklp";
         private readonly NeoSession session;
         private readonly Control dispatcher = new Control();
         private readonly NotifyIcon tray;
-        private readonly ContextMenuStrip menu;
+        private readonly NeoMenuStrip menu;
+        private readonly NeoTrayHeader trayState;
+        private readonly ToolStripMenuItem trayToggle, trayLanguage;
+        private readonly Bitmap[] trayImages = new Bitmap[3];
+        private readonly Icon[] trayIcons;
+        private NeoPalette trayPalette;
+        private int trayIconState = -1;
         private readonly CandidatePopup popup;
         private readonly Timer timer = new Timer {Interval = 180};
         private readonly HookProc callback;
@@ -31,6 +42,7 @@ namespace T9StrokeNeo
         private string query = "", lastCommit = "";
         private List<string> candidates = new List<string>();
         private int page, selected, epoch;
+        private int shortcutId = 1;
         private bool hotkey, watchingFocus, disposed, followSession, settingsOpen;
         private bool chinese = true;
         private volatile int focusPending;
@@ -42,21 +54,43 @@ namespace T9StrokeNeo
             callback = OnKey;
             focusChanged = OnFocusChanged;
             popup = new CandidatePopup(Commit, MovePage, OpenSettings);
-            menu = new ContextMenuStrip();
-            menu.Items.Add("啟用／暫停輸入", null, delegate { Toggle(); });
-            menu.Items.Add("設定", null, delegate { OpenSettings(); });
-            menu.Items.Add("退出", null, delegate { exit(); });
-            tray = new NotifyIcon {Icon = session.Icon, ContextMenuStrip = menu, Visible = true};
+            trayIcons = new[] {NeoPalette.LoadIcon("NeoTray.active"), NeoPalette.LoadIcon("NeoTray.english"),
+                NeoPalette.LoadIcon("NeoTray.paused")};
+            menu = new NeoMenuStrip {ShowImageMargin = false, MinimumSize = new Size(264, 0),
+                Padding = new Padding(8, 8, 8, 8)};
+            trayState = new NeoTrayHeader {AutoSize = false, Size = new Size(260, 52),
+                TextAlign = ContentAlignment.MiddleLeft, ImageAlign = ContentAlignment.MiddleLeft};
+            trayToggle = new ToolStripMenuItem("", null, delegate { Toggle(); });
+            trayLanguage = new ToolStripMenuItem("", null, delegate { SwitchLanguage(); }) {Tag = "keyboard"};
+            menu.Items.AddRange(new ToolStripItem[] {trayState, new ToolStripSeparator(), trayToggle, trayLanguage,
+                new ToolStripMenuItem("設定…", null, delegate { OpenSettings(); }) {Tag = "settings"},
+                new ToolStripMenuItem("退出 Neo", null, delegate { exit(); }) {Tag = "power"}});
+            foreach (ToolStripItem item in menu.Items)
+                if (item is ToolStripMenuItem) item.Padding = new Padding(12, 13, 12, 13);
+            menu.Opening += delegate
+            {
+                UpdateTray();
+                trayState.Image = TrayMenuImage(trayIconState);
+                var palette = NeoPalette.Current(session.PrecisionDark);
+                if (ReferenceEquals(palette, trayPalette)) return;
+                trayPalette = palette;
+                menu.Colors = palette;
+                menu.Renderer = SystemInformation.HighContrast ? (ToolStripRenderer)new ToolStripSystemRenderer() :
+                    new NeoMenuRenderer(palette, true);
+                trayState.Colors = palette;
+                foreach (ToolStripItem item in menu.Items) item.ForeColor = palette.Text;
+            };
+            tray = new NotifyIcon {Icon = trayIcons[2], ContextMenuStrip = menu, Visible = true};
             tray.DoubleClick += delegate { OpenSettings(); };
             CreateHandle(new CreateParams());
-            hotkey = RegisterHotKey(Handle, Shortcut, ModControl | ModAlt | ModNoRepeat, (uint)Keys.J);
-            tray.Text = hotkey ? "Neo · 按 Ctrl+Alt+J 啟用所選文字欄" : "Neo · 直接輸入快捷鍵不可用";
+            hotkey = RegisterHotKey(Handle, shortcutId, ModControl | ModAlt | ModNoRepeat, (uint)session.Preferences.Hotkey);
+            UpdateTray();
             timer.Tick += delegate { CheckFocus(); };
         }
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == WmHotkey && message.WParam.ToInt32() == Shortcut)
+            if (message.Msg == WmHotkey && message.WParam.ToInt32() == shortcutId)
             {
                 Toggle();
                 return;
@@ -69,14 +103,59 @@ namespace T9StrokeNeo
             if (hotkey && session.Preferences.AutoActivate)
             {
                 followSession = true;
-                tray.Text = "Neo · 待命（Ctrl+Alt+J 暫停）";
+                UpdateTray();
                 timer.Start();
             }
         }
 
+        private void UpdateTray()
+        {
+            bool enabled = followSession || hook != IntPtr.Zero;
+            int state = !enabled ? 2 : chinese ? 0 : 1;
+            if (state != trayIconState)
+            {
+                tray.Icon = trayIcons[state];
+                trayIconState = state;
+            }
+            SetTrayMenuState(enabled, hook != IntPtr.Zero, chinese);
+        }
+
+        private Bitmap TrayMenuImage(int state)
+        {
+            if (trayImages[state] == null)
+            {
+                string name = state == 0 ? "active" : state == 1 ? "english" : "paused";
+                using (var stream = typeof(PortableInput).Assembly.GetManifestResourceStream("NeoTrayMenu." + name))
+                using (var bitmap = new Bitmap(stream)) trayImages[state] = new Bitmap(bitmap);
+            }
+            return trayImages[state];
+        }
+
+        private void SetTrayMenuState(bool enabled, bool bound, bool inChinese)
+        {
+            string status = enabled && !bound ? "等待可輸入欄位" :
+                !enabled ? "輸入已暫停" : inChinese ? "中文輸入已啟用" : "英文輸入";
+            trayState.Status = status;
+            trayToggle.Text = enabled ? "暫停輸入" : "啟用輸入";
+            trayToggle.Tag = enabled ? "pause" : "play";
+            trayLanguage.Enabled = enabled;
+            trayLanguage.Text = inChinese ? "切換至英文" : "切換至中文";
+            trayLanguage.ShortcutKeyDisplayString = session.Preferences.TapShift ? "Shift" : "";
+            string hint = "Neo · " + status + (hotkey ? " (" + session.Preferences.HotkeyLabel + ")" : " · 快捷鍵不可用");
+            if (tray.Text != hint) tray.Text = hint;
+        }
+
+        private void SwitchLanguage()
+        {
+            if (settingsOpen || (!followSession && hook == IntPtr.Zero)) return;
+            chinese = !chinese;
+            ClearComposition();
+            UpdateTray();
+        }
+
         private void Toggle()
         {
-            if (settingsOpen || !hotkey) return;
+            if (settingsOpen) return;
             if (hook != IntPtr.Zero || followSession) { Stop(); return; }
             if (session.Preferences.AutoActivate || session.FollowFocus) StartFollowing();
             else Arm();
@@ -85,7 +164,7 @@ namespace T9StrokeNeo
         private void StartFollowing()
         {
             followSession = true;
-            tray.Text = "Neo · 待命（Ctrl+Alt+J 暫停）";
+            UpdateTray();
             timer.Start();
         }
 
@@ -99,7 +178,7 @@ namespace T9StrokeNeo
                 !ReadEditable(out focused, RememberFieldBounds))
             {
                 if (showNotice && !followSession)
-                    tray.ShowBalloonTip(2200, "Neo", "先點選可驗證的文字欄，再按 Ctrl+Alt+J。", ToolTipIcon.Info);
+                    tray.ShowBalloonTip(2200, "Neo", "先點選可驗證的文字欄，再按 " + session.Preferences.HotkeyLabel + "。", ToolTipIcon.Info);
                 return;
             }
             targetWindow = info.hwndActive;
@@ -116,7 +195,7 @@ namespace T9StrokeNeo
                 if (hook != IntPtr.Zero && ValidateTarget())
                 {
                     timer.Start();
-                    tray.Text = followSession ? "Neo · 跟隨文字欄（Ctrl+Alt+J 停用）" : "Neo · 直接輸入已啟用（Ctrl+Alt+J 停用）";
+                    UpdateTray();
                     Render();
                     return;
                 }
@@ -127,6 +206,18 @@ namespace T9StrokeNeo
             if (followSession) ReleaseTarget();
             else Stop();
             if (showNotice) tray.ShowBalloonTip(2200, "Neo", "未能安全啟用此欄位。", ToolTipIcon.Info);
+        }
+
+        private bool RegisterShortcut(Keys key)
+        {
+            if (hotkey && key == session.Preferences.Hotkey) return true;
+            int candidateId = shortcutId == 1 ? 2 : 1;
+            if (!RegisterHotKey(Handle, candidateId, ModControl | ModAlt | ModNoRepeat, (uint)key))
+                return false;
+            if (hotkey) UnregisterHotKey(Handle, shortcutId);
+            shortcutId = candidateId;
+            hotkey = true;
+            return true;
         }
 
         private void OpenSettings()
@@ -140,14 +231,20 @@ namespace T9StrokeNeo
             ReleaseTarget();
             Post(delegate
             {
-                try { session.OpenSettings(); }
+                try { session.OpenSettings(null, RegisterShortcut); }
                 finally
                 {
                     settingsOpen = false;
-                    if (!disposed && hotkey)
+                    if (!disposed)
                     {
-                        if (resumeFollowing || (!wasAuto && session.Preferences.AutoActivate)) StartFollowing();
-                        else if (resumeField) Arm(false);
+                        if (resumeFollowing && (session.Preferences.AutoActivate || session.FollowFocus) ||
+                            !wasAuto && session.Preferences.AutoActivate) StartFollowing();
+                        else
+                        {
+                            followSession = false;
+                            if (resumeField) Arm(false);
+                            UpdateTray();
+                        }
                     }
                 }
             });
@@ -156,6 +253,12 @@ namespace T9StrokeNeo
         private static bool ReadFocus(out GuiThreadInfo info)
         {
             info = new GuiThreadInfo {size = Marshal.SizeOf(typeof(GuiThreadInfo))};
+#if NEO_RUNTIME_DIAGNOSTICS
+            uint process;
+            if (RuntimeDiagnosticHostPid <= 0 ||
+                GetWindowThreadProcessId(GetForegroundWindow(), out process) == 0 || process != RuntimeDiagnosticHostPid)
+                return false;
+#endif
             return GetGUIThreadInfo(0, ref info) && info.hwndActive != IntPtr.Zero &&
                 info.hwndFocus != IntPtr.Zero && GetForegroundWindow() == info.hwndActive;
         }
@@ -244,7 +347,7 @@ namespace T9StrokeNeo
             {
                 if (!followSession) { Stop(); return; }
                 ReleaseTarget();
-                tray.Text = "Neo · 跟隨模式等待可用欄位";
+                UpdateTray();
             }
             if (followSession && hook == IntPtr.Zero) Arm(false);
             focusPending = 0;
@@ -262,7 +365,11 @@ namespace T9StrokeNeo
             bool down = kind == WmKeyDown || kind == WmSysKeyDown;
             if (code < 0 || (!down && kind != WmKeyUp && kind != WmSysKeyUp) || hook == IntPtr.Zero)
                 return CallNextHookEx(hook, code, message, data);
-            if ((Marshal.ReadInt32(data, 8) & LlkhfInjected) != 0)
+            if ((Marshal.ReadInt32(data, 8) & LlkhfInjected) != 0
+#if NEO_RUNTIME_DIAGNOSTICS
+                && Marshal.ReadIntPtr(data, 16) != new IntPtr(RuntimeDiagnosticCookie)
+#endif
+                )
                 return CallNextHookEx(hook, code, message, data);
             if (!SameNativeFocus())
             {
@@ -281,8 +388,7 @@ namespace T9StrokeNeo
             {
                 Post(delegate {
                     if (currentEpoch != epoch || hook == IntPtr.Zero || !ValidateTarget()) return;
-                    chinese = !chinese;
-                    ClearComposition();
+                    SwitchLanguage();
                 });
             }
             if (kind != WmKeyDown || modified || IsDown(Keys.ShiftKey) || !chinese)
@@ -298,6 +404,9 @@ namespace T9StrokeNeo
                 if (!ValidateTarget()) { CheckFocus(); return; }
                 ApplyKey(key);
             });
+#if NEO_RUNTIME_DIAGNOSTICS
+            if (Marshal.ReadIntPtr(data, 16) == new IntPtr(RuntimeDiagnosticCookie)) RuntimeDiagnosticHandled++;
+#endif
             return new IntPtr(1);
         }
 
@@ -398,11 +507,14 @@ namespace T9StrokeNeo
             {
                 if (!followSession) { Stop(); return; }
                 ReleaseTarget();
-                tray.Text = "Neo · 跟隨模式等待可用欄位";
+                UpdateTray();
                 return;
             }
             int start = page * StrokeDictionary.PageSize;
             var anchor = CandidatePopup.NativeCaret(info);
+            popup.PageCount = Math.Max(1, (candidates.Count + StrokeDictionary.PageSize - 1) / StrokeDictionary.PageSize);
+            popup.ShortcutHints = session.Preferences.SpacePages ? "Space 翻頁" : "PgUp / PgDn 翻頁";
+            if (session.Preferences.TapShift) popup.ShortcutHints += "  ·  Shift 中／英";
             popup.Display(query, candidates.Skip(start).Take(StrokeDictionary.PageSize).ToArray(),
                 start, selected, page > 0, start + StrokeDictionary.PageSize < candidates.Count,
                 Screen.FromHandle(info.hwndFocus).WorkingArea, anchor.IsEmpty ? fieldBounds : anchor,
@@ -439,7 +551,21 @@ namespace T9StrokeNeo
                 catch (COMException) { }
                 watchingFocus = false;
             }
-            tray.Text = hotkey ? "Neo · 按 Ctrl+Alt+J 啟用所選文字欄" : "Neo · 直接輸入快捷鍵不可用";
+            UpdateTray();
+        }
+
+        internal void CaptureTray(string path)
+        {
+            foreach (int state in new[] {0, 1, 2})
+            {
+                menu.Show(new Point(32, 32));
+                SetTrayMenuState(state != 2, state != 2, state == 0);
+                trayState.Image = TrayMenuImage(state);
+                Application.DoEvents();
+                NeoPaint.CapturePopup(menu, path + (state == 0 ? "-active.png" : state == 1 ? "-english.png" : "-paused.png"));
+                menu.Close();
+            }
+            UpdateTray();
         }
 
         internal string TestArmAndType(int expectedProcess)
@@ -467,11 +593,13 @@ namespace T9StrokeNeo
             if (disposed) return;
             disposed = true;
             Stop();
-            if (hotkey) UnregisterHotKey(Handle, Shortcut);
+            if (hotkey) UnregisterHotKey(Handle, shortcutId);
             DestroyHandle();
             tray.Visible = false;
             tray.Dispose();
+            foreach (var icon in trayIcons) icon.Dispose();
             menu.Dispose();
+            foreach (var image in trayImages) if (image != null) image.Dispose();
             timer.Dispose();
             popup.Dispose();
             dispatcher.Dispose();
@@ -518,13 +646,27 @@ namespace T9StrokeNeo
 
     internal sealed class CandidatePopup : Form
     {
-        private readonly Label label = new Label {AutoSize = true};
-        private readonly FlowLayoutPanel row = new FlowLayoutPanel {AutoSize = true, WrapContents = false};
-        private readonly Action<int> select, move;
+        private readonly Label label = new Label {TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true};
+        private readonly Panel row = new Panel();
+        private string language;
+        private readonly Font keyFont = new Font("Segoe UI", 9, FontStyle.Bold);
+        private readonly Font codeFont = new Font("Segoe UI", 10, FontStyle.Bold);
+        private readonly Label hints = new Label {TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true};
+        private readonly Font interfaceFont = new Font("Microsoft JhengHei UI", 9);
+        private readonly int[] widths = new int[StrokeDictionary.PageSize];
+        private NeoPalette palette;
+        private string currentHints, compactHints;
+        private int lastWorkWidth;
+        private int layoutDpi;
+        internal int PageCount { get; set; }
+        internal bool CompactPreview { get; set; }
+        internal string ShortcutHints { get; set; }
+        private readonly Button[] candidateButtons = new Button[StrokeDictionary.PageSize];
+        private readonly Button previousButton, nextButton;
         private readonly NeoButton gear = new NeoButton("settings") {Text = "", AccessibleName = "設定", AutoSize = false, TabStop = false,
             Size = new Size(32, 29)};
-        private Color selectedFill, selectedInk;
         private Font candidateFont;
+        private int firstCandidateIndex;
         private Rectangle workArea;
         private Point dragOrigin, windowOrigin;
         private Point? manualPosition;
@@ -532,21 +674,13 @@ namespace T9StrokeNeo
 
         internal CandidatePopup(Action<int> select, Action<int> move, Action openSettings)
         {
-            this.select = select;
-            this.move = move;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Font = new Font("Microsoft JhengHei UI", 10);
-            BackColor = Color.FromArgb(230, 240, 237);
-            ForeColor = Color.FromArgb(32, 54, 60);
-            var panel = new FlowLayoutPanel {
-                AutoSize = true, WrapContents = false, Padding = new Padding(6), Dock = DockStyle.Fill
-            };
-            label.Margin = new Padding(3, 8, 8, 0);
+            Font = interfaceFont;
+            ShortcutHints = "Space 翻頁  ·  Shift 中／英";
+            label.Font = codeFont;
             label.Cursor = Cursors.SizeAll;
             label.MouseDown += delegate(object sender, MouseEventArgs e)
             {
@@ -563,15 +697,25 @@ namespace T9StrokeNeo
                 if (!manualPosition.HasValue && cursor == dragOrigin) return;
                 manualPosition = new Point(windowOrigin.X + cursor.X - dragOrigin.X, windowOrigin.Y + cursor.Y - dragOrigin.Y);
                 workArea = Screen.FromPoint(cursor).WorkingArea;
-                Location = Place(workArea, Rectangle.Empty, Size, manualPosition);
+                Reposition(workArea, Rectangle.Empty);
             };
             label.MouseUp += delegate { label.Capture = false; };
             label.MouseCaptureChanged += delegate { if (!label.Capture) dragging = false; };
             gear.Click += delegate { openSettings(); };
-            panel.Controls.Add(label);
-            panel.Controls.Add(row);
-            panel.Controls.Add(gear);
-            Controls.Add(panel);
+            for (int i = 0; i < candidateButtons.Length; i++)
+            {
+                int position = i;
+                candidateButtons[i] = AddButton(delegate { select(firstCandidateIndex + position); });
+            }
+            previousButton = AddButton(delegate { move(-1); });
+            nextButton = AddButton(delegate { move(1); });
+            row.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                if (palette == null) return;
+                PaintUnavailableArrow(e.Graphics, previousButton);
+                PaintUnavailableArrow(e.Graphics, nextButton);
+            };
+            Controls.AddRange(new Control[] {label, hints, row, gear});
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -588,40 +732,138 @@ namespace T9StrokeNeo
         internal void Display(string query, string[] words, int start, int selected,
             bool previous, bool next, Rectangle work, Rectangle anchor, bool chinese, bool dark, int fontSize)
         {
-            label.Text = !chinese ? "英" : query.Length > 0 ? "中   " +
-                (query.Length > 16 ? "…" + query.Substring(query.Length - 16) : query).ToUpperInvariant()
-                : words.Length > 0 ? "中   聯想" : "中";
-            bool contrast = SystemInformation.HighContrast;
-            BackColor = contrast ? SystemColors.Window : dark ? Color.FromArgb(35, 48, 53) : Color.FromArgb(235, 243, 240);
-            ForeColor = contrast ? SystemColors.WindowText : dark ? Color.FromArgb(235, 244, 242) : Color.FromArgb(32, 54, 60);
-            selectedFill = contrast ? SystemColors.Highlight : Color.FromArgb(169, 221, 207);
-            selectedInk = contrast ? SystemColors.HighlightText : Color.FromArgb(22, 56, 49);
-            gear.Palette(BackColor, ForeColor, selectedFill, ForeColor, ForeColor);
-            row.SuspendLayout();
-            while (row.Controls.Count > 0) row.Controls[0].Dispose();
-            if (candidateFont == null || candidateFont.Size != fontSize)
+            int currentPage = start / StrokeDictionary.PageSize + 1;
+            string code = query.Length > 0
+                ? (query.Length > 12 ? "…" + query.Substring(query.Length - 12) : query).ToUpperInvariant()
+                : words.Length > 0 ? "聯想" : "";
+            string mode = chinese ? "中" : "英";
+            string page = currentPage + " / " + Math.Max(PageCount, currentPage + (next ? 1 : 0));
+            string header = page + "    " + ShortcutHints;
+            int separator = ShortcutHints.IndexOf('·');
+            compactHints = page + "    " + (separator < 0 ? ShortcutHints : ShortcutHints.Substring(0, separator).TrimEnd());
+            if (language != mode) { language = mode; Invalidate(); }
+            if (label.Text != code && layoutDpi != 0) lastWorkWidth = 0;
+            label.Text = code;
+            currentHints = header;
+            hints.Text = Width < Dip(360) ? compactHints : currentHints;
+            hints.AccessibleDescription = header;
+            var nextPalette = NeoPalette.Current(dark);
+            if (!ReferenceEquals(nextPalette, palette))
             {
-                if (candidateFont != null) candidateFont.Dispose();
-                candidateFont = new Font(Font.FontFamily, fontSize);
+                palette = nextPalette;
+                BackColor = palette.Surface;
+                ForeColor = palette.Text;
+                hints.ForeColor = palette.Muted;
+                gear.Palette(palette.Surface, Color.Empty, palette.Base, palette.Text, palette.Text);
+                Invalidate();
             }
-            for (int i = 0; i < words.Length; i++)
+            firstCandidateIndex = start;
+            Font oldFont = null;
+            bool resized = candidateFont == null || candidateFont.Size != fontSize;
+            if (resized)
             {
-                int index = start + i;
-                string text = ((i + 1) % StrokeDictionary.PageSize) + " " + words[i];
-                AddButton(text, delegate { select(index); }, index == selected);
+                oldFont = candidateFont;
+                candidateFont = new Font(interfaceFont.FontFamily, fontSize);
             }
-            if (previous) AddButton("‹", delegate { move(-1); }, false);
-            if (next) AddButton("›", delegate { move(1); }, false);
-            row.ResumeLayout();
-            PerformLayout();
+            bool relayout = resized;
+            for (int i = 0; i < candidateButtons.Length; i++)
+            {
+                var button = candidateButtons[i];
+                string text = i < words.Length ? ((i + 1) % StrokeDictionary.PageSize) + "  " + words[i] : "";
+                if (resized || button.Text != text)
+                {
+                    int width = text.Length == 0 ? 0 : TextRenderer.MeasureText(words[i], candidateFont).Width + 24;
+                    relayout |= width != widths[i];
+                    widths[i] = width;
+                }
+                UpdateButton(button, text, start + i == selected, i < words.Length, candidateFont);
+            }
+            UpdateButton(previousButton, "‹", false, previous, interfaceFont);
+            UpdateButton(nextButton, "›", false, next, interfaceFont);
+            row.Invalidate();
+            if (oldFont != null) oldFont.Dispose();
+            if (relayout) lastWorkWidth = 0;
             Reposition(work, anchor);
             if (!Visible) Show();
+        }
+
+        private int Dip(int value) { return (value * layoutDpi + 48) / 96; }
+
+        private void LayoutCandidates(int available)
+        {
+            lastWorkWidth = available;
+            using (var graphics = CreateGraphics()) layoutDpi = (int)Math.Round(graphics.DpiX);
+            int pad = Dip(8), gap = Dip(4), header = Dip(33);
+            int baseline = Dip(CompactPreview ? 57 : 64), wide = Dip(CompactPreview ? 710 : 816), narrow = Dip(472);
+            int requested = 2 * pad + Dip(CompactPreview ? 68 : 112) + 11 * gap;
+            for (int i = 0; i < widths.Length; i++) requested += Math.Max(baseline, widths[i]);
+            int columns = available >= Math.Max(wide, requested) ? 10 : 5;
+            int rows = StrokeDictionary.PageSize / columns;
+            int width = Math.Min(available, columns == 10 ? Math.Max(wide, requested) : narrow);
+            if (columns == 5)
+            {
+                int needed = 0;
+                for (int start = 0; start < widths.Length; start += columns)
+                {
+                    int line = 0;
+                    for (int i = start; i < start + columns; i++) line += Math.Max(baseline, widths[i]);
+                    needed = Math.Max(needed, line);
+                }
+                width = Math.Min(available, Math.Max(width, needed + 2 * pad + Dip(112) + columns * gap));
+            }
+            int itemHeight = Math.Max(Dip(36), candidateFont.Height + Dip(8));
+            int contentWidth = Math.Max(1, width - 2 * pad);
+            int contentHeight = itemHeight * rows + gap * (rows - 1);
+            var size = new Size(width, 2 * pad + header - Dip(1) + contentHeight);
+            if (ClientSize != size || (TopLevel && Region == null))
+            {
+                ClientSize = size;
+                if (TopLevel) NeoPaint.ClipCorners(this, Dip(NeoPaint.Radius.Window));
+            }
+            int codeWidth = Math.Min(Dip(134), Math.Max(Dip(34), TextRenderer.MeasureText(label.Text, codeFont).Width + Dip(4)));
+            label.SetBounds(Dip(46), Dip(2), codeWidth, Dip(30));
+            hints.Text = width < Dip(360) ? compactHints : currentHints;
+            int hintsX = label.Right + Dip(10);
+            hints.SetBounds(hintsX, Dip(2), Math.Max(0, width - hintsX - Dip(41)), Dip(30));
+            hints.Visible = width >= Dip(220);
+            gear.SetBounds(width - Dip(36), Dip(3), Dip(29), Dip(28));
+            row.SetBounds(pad, pad + header, contentWidth, contentHeight);
+            int arrow = Math.Min(Dip(columns == 10 ? CompactPreview ? 34 : 56 : 112), contentWidth / 4);
+            if (columns == 5)
+                arrow = Math.Min(arrow, Math.Max(Dip(23), contentWidth - columns * (Dip(48) + gap)));
+            int arrowSpace = columns == 10 ? 2 * arrow + gap : arrow;
+            int cellsWidth = Math.Max(columns, contentWidth - arrowSpace - gap * columns);
+            for (int start = 0; start < widths.Length; start += columns)
+            {
+                int preferredTotal = 0;
+                for (int i = start; i < start + columns; i++)
+                    preferredTotal += Math.Max(baseline, widths[i]);
+                int minimum = Math.Min(Dip(32), cellsWidth / columns);
+                int extra = cellsWidth - minimum * columns;
+                int demand = preferredTotal - minimum * columns;
+                int remaining = cellsWidth;
+                int x = 0;
+                for (int i = start; i < start + columns; i++)
+                {
+                    int preferred = Math.Max(baseline, widths[i]);
+                    int itemWidth = preferredTotal <= cellsWidth
+                        ? preferred + (cellsWidth - preferredTotal) / columns
+                        : minimum + (preferred - minimum) * extra / demand;
+                    if (i == start + columns - 1) itemWidth = remaining;
+                    candidateButtons[i].SetBounds(x, start / columns * (itemHeight + gap), itemWidth, itemHeight);
+                    remaining -= itemWidth;
+                    x += itemWidth + gap;
+                }
+            }
+            previousButton.SetBounds(Math.Max(0, contentWidth - arrowSpace), 0, arrow, itemHeight);
+            nextButton.SetBounds(Math.Max(0, contentWidth - arrow), contentHeight - itemHeight, arrow, itemHeight);
         }
 
         internal void Reposition(Rectangle work, Rectangle anchor)
         {
             if (!manualPosition.HasValue) workArea = work;
-            var nextLocation = Place(workArea, anchor, GetPreferredSize(Size.Empty), manualPosition);
+            if (lastWorkWidth != workArea.Width && candidateFont != null) LayoutCandidates(workArea.Width);
+            var nextLocation = Place(workArea, anchor, Size, manualPosition);
             if (Location != nextLocation) Location = nextLocation;
         }
 
@@ -662,24 +904,67 @@ namespace T9StrokeNeo
                 Math.Max(work.Top, Math.Min(point.Y, work.Bottom - window.Height)));
         }
 
-        private void AddButton(string labelText, Action action, bool active)
+        private Button AddButton(Action action)
         {
-            var button = new Button {Text = labelText, AutoSize = true, TabStop = false,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(2), FlatStyle = FlatStyle.Flat};
-            button.FlatAppearance.BorderSize = 0;
-            button.Font = candidateFont;
-            button.BackColor = active ? selectedFill : BackColor;
-            button.ForeColor = active ? selectedInk : ForeColor;
+            var button = new NeoCandidateTile {DigitFont = keyFont, AutoSize = false, TabStop = false, Visible = false,
+                AutoEllipsis = true, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false};
             button.Click += delegate { action(); };
             row.Controls.Add(button);
+            return button;
+        }
+
+        private void UpdateButton(Button button, string text, bool active, bool visible, Font textFont)
+        {
+            // A page change used to discard the old control and cancel its pending mouse click.
+            if (button.Capture) button.Capture = false;
+            button.Font = textFont;
+            button.Text = text;
+            ((NeoCandidateTile)button).Colors = palette;
+            button.BackColor = active ? palette.Selection : palette.Surface;
+            button.ForeColor = active ? palette.OnSelection : palette.Text;
+            button.Visible = visible;
+            button.Invalidate();
+        }
+
+        private void PaintUnavailableArrow(Graphics graphics, Button button)
+        {
+            if (button.Visible || button.Width < 2) return;
+            NeoPaint.Card(graphics, Rectangle.Inflate(button.Bounds, -1, -1), Dip(NeoPaint.Radius.Candidate), palette.Base, palette.Divider);
+            NeoPaint.Arrow(graphics, button.Bounds, button.Text == "‹", palette.Muted);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (palette == null || TopLevel || Parent == null) base.OnPaintBackground(e);
+            else e.Graphics.Clear(Parent.BackColor);
+            if (palette != null && layoutDpi > 0)
+                NeoPaint.Card(e.Graphics, ClientRectangle, Dip(NeoPaint.Radius.Window), palette.Surface, palette.Border);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (palette == null || layoutDpi == 0) return;
+            var g = e.Graphics;
+            var badge = new Rectangle(Dip(8), Dip(7), Dip(28), Dip(21));
+            NeoPaint.Card(g, badge, Dip(NeoPaint.Radius.Badge), palette.Base, palette.Divider);
+            TextRenderer.DrawText(g, language ?? "", keyFont, badge, palette.Accent,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (var pen = new Pen(palette.Divider))
+                g.DrawLine(pen, Dip(8), Dip(34), Width - Dip(8), Dip(34));
         }
 
         [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
 
         protected override void Dispose(bool disposing)
         {
+            if (disposing && Region != null) NeoPaint.ClipCorners(this, 0);
             base.Dispose(disposing);
-            if (disposing && candidateFont != null) candidateFont.Dispose();
+            if (!disposing) return;
+            if (candidateFont != null) candidateFont.Dispose();
+            interfaceFont.Dispose();
+            keyFont.Dispose();
+            codeFont.Dispose();
         }
     }
 }

@@ -9,6 +9,6 @@
 | 建立 TSF 鍵盤事件與組字 | 透過焦點文件的 edit session 建立與結束組字。驗證未提交時可以退格、取消及切換欄位。候選窗跟隨插入點。 |
 | 驗證跨程式 | 先測記事本的組字、選字和取消，再測 Word 及瀏覽器。檢查密碼欄、不同架構和移除後的輸入法清單。 |
 
-目前本機已能編譯及驗證 C# 桌面版，缺少 MSVC C++ 工具鏈和 Windows SDK。TSF 服務、安裝與移除流程仍在待開發階段。
+本機目前可編譯 C# 桌面版，並已偵測到 Visual Studio Community 的 MSVC 元件及 Windows SDK include。TSF 服務、C++ 端到端建置及安裝／移除流程仍待開發或驗證。環境版本見 [STATUS.md](../docs/STATUS.md)。
 
 [Microsoft TSF 註冊說明](https://learn.microsoft.com/en-us/windows/win32/tsf/text-service-registration) · [Microsoft TSF IME 範例](https://github.com/microsoft/Windows-classic-samples/tree/main/Samples/IME)

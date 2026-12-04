@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
+using System.Text;
 
 namespace T9StrokeNeo
 {
@@ -133,16 +137,24 @@ namespace T9StrokeNeo
 ";
 
         private static readonly Dictionary<string, string[]> Followers = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        private static readonly Dictionary<string, int> Priorities = new Dictionary<string, int>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, Ranking> Priorities = new Dictionary<string, Ranking>(StringComparer.Ordinal);
         internal static readonly List<string> Words = new List<string>();
-        private static readonly HashSet<string> Simplified = new HashSet<string>(
-            Elements("扫钮键图标输选词广东龙门间电脑话说见听读写认让这边个实该来时还没过进帮发总觉长给体变动开关闭问问题处页显办学会书对样点么"), StringComparer.Ordinal);
+        internal static readonly List<Entry> ModelPhrases = new List<Entry>();
+        private static readonly string[] Empty = new string[0];
+
+        internal enum Form { Usual, HongKongAlternative, SimplifiedOnly }
+
+        internal struct Ranking
+        {
+            internal int Rank;
+            internal Form Form;
+        }
 
         static HongKongVocabulary()
         {
-            foreach (var glyph in Elements(Everyday)) AddPriority(glyph);
+            foreach (var glyph in Elements(Everyday)) AddPriority(glyph, core: true);
             foreach (var glyph in Elements(Common)) AddPriority(glyph);
-            foreach (string line in Phrases.Split(new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries))
+            foreach (string line in Phrases.Split(new[] {'\r', '\n'}, StringSplitOptions.RemoveEmptyEntries))
             {
                 var fields = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                 Followers.Add(fields[0], fields.Skip(1).ToArray());
@@ -154,11 +166,56 @@ namespace T9StrokeNeo
                     AddPriority(phrase);
                 }
             }
+            LoadModel();
         }
 
-        private static void AddPriority(string word)
+        private static void AddPriority(string word, bool core = false)
         {
-            if (!Priorities.ContainsKey(word)) Priorities.Add(word, Priorities.Count);
+            if (!Priorities.ContainsKey(word))
+                Priorities.Add(word, new Ranking {Rank = (core ? 0 : 2048) + Priorities.Count});
+        }
+
+        private static void LoadModel()
+        {
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("LanguageData"))
+            using (var gzip = new GZipStream(stream, CompressionMode.Decompress))
+            using (var reader = new StreamReader(gzip, new UTF8Encoding(false, true)))
+            {
+                if (reader.ReadLine() != "neo-language-v1") throw new InvalidDataException("Unexpected language model version.");
+                int characterRank = 256;
+                int phraseRank = 4096;
+                for (string line; (line = reader.ReadLine()) != null;)
+                {
+                    var fields = line.Split('\t');
+                    string word = fields[1];
+                    var ranking = GetRanking(word);
+                    switch (fields[0])
+                    {
+                        case "C":
+                            ranking.Rank = Math.Min(ranking.Rank, characterRank++);
+                            break;
+                        case "P":
+                            ModelPhrases.Add(new Entry(word, fields[2]));
+                            ranking.Rank = Math.Min(ranking.Rank, phraseRank++);
+                            break;
+                        case "S":
+                            ranking.Form = Form.SimplifiedOnly;
+                            break;
+                        case "V":
+                            ranking.Form = Form.HongKongAlternative;
+                            break;
+                        case "A":
+                            string[] authored;
+                            if (!Followers.TryGetValue(word, out authored)) authored = Empty;
+                            Followers[word] = authored.Take(2).Concat(fields.Skip(2)).Concat(authored.Skip(2))
+                                .Distinct(StringComparer.Ordinal).Take(20).ToArray();
+                            continue;
+                        default:
+                            throw new InvalidDataException("Unexpected language model row.");
+                    }
+                    Priorities[word] = ranking;
+                }
+            }
         }
 
         internal static IEnumerable<string> Elements(string value)
@@ -169,12 +226,13 @@ namespace T9StrokeNeo
 
         internal static string[] Suggest(string text)
         {
-            if (string.IsNullOrEmpty(text)) return new string[0];
+            if (string.IsNullOrEmpty(text)) return Empty;
             string[] results;
-            string[] tail = Elements(ContextTail(text)).ToArray();
-            if (tail.Length == 0) return new string[0];
-            if (tail.Length == 2 && Followers.TryGetValue(string.Concat(tail), out results)) return results;
-            return Followers.TryGetValue(tail[tail.Length - 1], out results) ? results : new string[0];
+            string tail = ContextTail(text);
+            if (tail.Length == 0) return Empty;
+            if (Followers.TryGetValue(tail, out results)) return results;
+            int firstLength = StringInfo.GetNextTextElement(tail).Length;
+            return firstLength < tail.Length && Followers.TryGetValue(tail.Substring(firstLength), out results) ? results : Empty;
         }
 
         internal static string ContextTail(string text)
@@ -184,18 +242,17 @@ namespace T9StrokeNeo
             return string.Concat(elements);
         }
 
-        internal static int Rank(string word)
+        internal static Ranking GetRanking(string word)
         {
-            int rank;
-            return Priorities.TryGetValue(word, out rank) ? rank : int.MaxValue;
+            Ranking ranking;
+            return Priorities.TryGetValue(word, out ranking) ? ranking : new Ranking {Rank = int.MaxValue};
         }
 
-        internal static int MatchTier(string word, bool exact, int remaining, int queryLength, int seen, int context, bool frequent)
+        internal static int MatchTier(string word, bool exact, int remaining, int queryLength, bool familiar, Form form)
         {
             if (word.Length > 0 && char.IsPunctuation(word, 0)) return 0;
-            bool familiar = Rank(word) != int.MaxValue || seen > 0 || context != int.MaxValue || frequent;
+            if (form == Form.SimplifiedOnly) return exact ? 7 : 8;
             if (exact && familiar) return 0;
-            if (Simplified.Contains(word)) return exact ? 4 : 5;
             if (exact)
             {
                 bool extension = word.Length == 2 && char.IsSurrogatePair(word, 0) ||

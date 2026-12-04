@@ -61,7 +61,7 @@ namespace T9StrokeNeo
                                 throw new InvalidOperationException(lastOutcome);
                         }
                         string output = Path.Combine(folder, "output");
-                        if (!delivered && File.Exists(output) && File.ReadAllText(output) == "人")
+                        if (!delivered && File.Exists(output) && ReadOutput(output) == "人")
                         {
                             delivered = true;
                             File.WriteAllText(Path.Combine(folder, "password"), "");
@@ -69,6 +69,12 @@ namespace T9StrokeNeo
                         if (delivered && File.Exists(Path.Combine(folder, "password-ready")))
                         {
                             string outcome = adapter.TestArmAndType(child.Id);
+                            if (outcome == "The fixture process was not the native focus owner.")
+                            {
+                                lastOutcome = "The password fixture lost native focus before verification.";
+                                System.Threading.Thread.Sleep(35);
+                                continue;
+                            }
                             if (outcome != "The fixture's focused element was not verified as an editable non-password UIA target.")
                                 throw new InvalidOperationException("Password rejection not verified: " + (outcome ?? "accepted"));
                             File.WriteAllText(Path.Combine(folder, "stop"), "");
@@ -89,6 +95,14 @@ namespace T9StrokeNeo
                 File.WriteAllText(report, "NOT VERIFIED: " + ex.Message);
                 return 1;
             }
+        }
+
+        private static string ReadOutput(string path)
+        {
+            // TextChanged can still be writing the fixture's result. The caller checks the full value on every poll.
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var reader = new StreamReader(stream))
+                return reader.ReadToEnd();
         }
     }
 }
