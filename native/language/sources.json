@@ -1,0 +1,18 @@
+{
+  "hkcancor": {
+    "url": "https://github.com/fcbond/hkcancor/tree/39aeadf920e0b5ca93d0ad7792c59e740e7bdd65",
+    "license": "CC-BY-4.0",
+    "files": 58,
+    "tree_sha256": "04b544c780223cfcb41e4de260e92682954f5cbc42c3df382e421b64254ca623"
+  },
+  "training": {
+    "STCharacters.txt": {"url": "https://raw.githubusercontent.com/BYVoid/OpenCC/ver.1.1.9/data/dictionary/STCharacters.txt", "license": "Apache-2.0", "sha256": "ed1d268e0ad028511dcf5b0089faed0a980ad332449ec11d481ceefde6879f41"},
+    "TSCharacters.txt": {"url": "https://raw.githubusercontent.com/BYVoid/OpenCC/ver.1.1.9/data/dictionary/TSCharacters.txt", "license": "Apache-2.0", "sha256": "6b5a0a799bea2bb22c001f635eaa3fc2904310f0c08addbff275477a80ecf09a"},
+    "HKVariants.txt": {"url": "https://raw.githubusercontent.com/BYVoid/OpenCC/ver.1.1.9/data/dictionary/HKVariants.txt", "license": "Apache-2.0", "sha256": "c3c93c35885902ba2b12a3235a7761b00fb2b027f36aa8314db2f6b6ad51d374"},
+    "wordshk-chars.csv": {"url": "https://words.hk/faiman/analysis/charcount.csv", "license": "public-domain", "sha256": "eb60c5210e7b196f80ebefd1a37034b75eae57c4602fba4a97dc135429bcd7a4"},
+    "wordshk-words.csv": {"url": "https://words.hk/faiman/analysis/existingwordcount.csv", "license": "public-domain", "sha256": "77eeab14d4cd2f0c09c681f66874bedfd231e17e44dde4501d159f0dc07ba7dc"}
+  },
+  "evaluation": {
+    "yue_hk-ud-test.conllu": {"url": "https://raw.githubusercontent.com/UniversalDependencies/UD_Cantonese-HK/r2.16/yue_hk-ud-test.conllu", "license": "CC-BY-SA-4.0", "sha256": "86fda727829fa3bcb6ef164acd0f37fa58582044b4e4efb0a2d174e8870bf1a5"}
+  }
+}

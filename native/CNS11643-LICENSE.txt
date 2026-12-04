@@ -1,0 +1,8 @@
+數位發展部，CNS11643中文標準交換碼全字庫網站，https://www.cns11643.gov.tw。
+Ministry of Digital Affairs, CNS11643 Chinese Standard Interchange Code Official Website.
+資料版本 Dataset snapshot 2026-08-05. Dataset 5961, https://data.gov.tw/dataset/5961
+採政府資料開放授權條款第1版。Open Government Data License, version 1.0.
+完整條款 Full terms https://data.gov.tw/license
+來源標示 Provider statement https://www.cns11643.gov.tw/pageView.jsp?ID=59
+Neo 按 CNS 面區位接合筆順及 Unicode，篩選漢字、轉換鍵位、去重及以新碼表再生模型詞碼。
+Neo joins stroke sequences and Unicode maps by CNS position, filters Han characters, maps strokes to Neo keys, deduplicates pairs and rebuilds model phrase codes.
