@@ -858,49 +858,6 @@ namespace T9StrokeNeo
         }
     }
 
-    internal sealed class NeoCandidateTile : Button
-    {
-        internal NeoPalette Colors { get; set; }
-        internal Font DigitFont { get; set; }
-        private bool hot;
-
-        internal NeoCandidateTile()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            UseVisualStyleBackColor = false;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            if (Colors == null) return;
-            var g = e.Graphics;
-            g.Clear(Colors.Surface);
-            bool digit = Text.Length > 2 && Text[1] == ' ';
-            bool selected = BackColor == Colors.Selection;
-            var bounds = Rectangle.Inflate(ClientRectangle, -1, -1);
-            NeoPaint.Card(g, bounds, NeoPaint.Dip(g, NeoPaint.Radius.Candidate), selected ? Colors.Selection :
-                hot || !digit ? Colors.Base : Colors.Surface, selected ? Color.Empty :
-                hot || !digit ? Colors.Border : Color.Empty);
-            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
-                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-            if (digit)
-            {
-                bool compact = Width < NeoPaint.Dip(g, 52);
-                int inset = NeoPaint.Dip(g, compact ? 4 : 7), keyWidth = NeoPaint.Dip(g, compact ? 11 : 15);
-                TextRenderer.DrawText(g, Text.Substring(0, 1), DigitFont,
-                    new Rectangle(inset, 0, keyWidth, Height), selected ? ForeColor : Colors.Muted, flags);
-                TextRenderer.DrawText(g, Text.Substring(3), Font,
-                    new Rectangle(inset + keyWidth, 0, Math.Max(1, Width - inset - keyWidth - 4), Height),
-                    ForeColor, flags | TextFormatFlags.HorizontalCenter);
-            }
-            else
-                NeoPaint.Arrow(g, ClientRectangle, Text == "‹", ForeColor);
-        }
-
-        protected override void OnMouseEnter(EventArgs e) { hot = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hot = false; Invalidate(); base.OnMouseLeave(e); }
-    }
-
     internal sealed class NeoLogo : Control
     {
         internal NeoLogo()

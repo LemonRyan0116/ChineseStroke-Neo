@@ -142,11 +142,16 @@ namespace T9StrokeNeo
         internal static readonly List<Entry> ModelPhrases = new List<Entry>();
         private static readonly string[] Empty = new string[0];
 
+        internal static int FrequencyWeight { get; private set; }
+        internal static int ExactWeight { get; private set; }
+        internal static int ContextWeight { get; private set; }
+
         internal enum Form { Usual, HongKongAlternative, SimplifiedOnly }
 
         internal struct Ranking
         {
             internal int Rank;
+            internal int Frequency;
             internal Form Form;
             internal bool Extended;
         }
@@ -168,6 +173,7 @@ namespace T9StrokeNeo
                 }
             }
             LoadModel();
+            LoadStatistics();
         }
 
         private static void AddPriority(string word, bool core = false)
@@ -202,7 +208,8 @@ namespace T9StrokeNeo
                             ranking.Rank = Math.Min(ranking.Rank, phraseRank++);
                             break;
                         case "S":
-                            ranking.Form = Form.SimplifiedOnly;
+                            // 吓 is also the attested Hong Kong particle haa2/haa5 (Words.hk).
+                            ranking.Form = word == "吓" ? Form.HongKongAlternative : Form.SimplifiedOnly;
                             break;
                         case "V":
                             ranking.Form = Form.HongKongAlternative;
@@ -226,6 +233,45 @@ namespace T9StrokeNeo
                 string[] fallback;
                 if (firstLength < context.Length && Followers.TryGetValue(context.Substring(firstLength), out fallback))
                     Followers[context] = Followers[context].Concat(fallback).Distinct(StringComparer.Ordinal).Take(20).ToArray();
+            }
+        }
+
+        private static void LoadStatistics()
+        {
+            var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("RankingData");
+            if (resource == null) return;
+            using (resource)
+            using (var gzip = new GZipStream(resource, CompressionMode.Decompress))
+            using (var reader = new StreamReader(gzip, new UTF8Encoding(false, true)))
+            {
+                var settings = reader.ReadLine().Split('\t');
+                if (settings.Length != 4 || settings[0] != "neo-ranking-v1")
+                    throw new InvalidDataException("Unexpected statistical ranking model version.");
+                FrequencyWeight = int.Parse(settings[1], CultureInfo.InvariantCulture);
+                ExactWeight = int.Parse(settings[2], CultureInfo.InvariantCulture);
+                ContextWeight = int.Parse(settings[3], CultureInfo.InvariantCulture);
+                for (string line; (line = reader.ReadLine()) != null;)
+                {
+                    var fields = line.Split('\t');
+                    string key = fields[1];
+                    if (fields[0] == "F")
+                    {
+                        var ranking = GetRanking(key);
+                        ranking.Frequency = int.Parse(fields[2], CultureInfo.InvariantCulture);
+                        Priorities[key] = ranking;
+                    }
+                    else if (fields[0] == "A")
+                    {
+                        string[] baseline;
+                        if (!Followers.TryGetValue(key, out baseline)) baseline = Empty;
+                        var additions = fields.Skip(2).Where(word => !baseline.Take(5).Contains(word)).ToArray();
+                        Followers[key] = baseline.Take(5)
+                            .Concat(additions.Where(word => Elements(word).Skip(1).Any()).Take(1))
+                            .Concat(additions.Where(word => !Elements(word).Skip(1).Any()).Take(1))
+                            .Concat(baseline).Concat(additions).Distinct(StringComparer.Ordinal).Take(20).ToArray();
+                    }
+                    else throw new InvalidDataException("Unexpected statistical ranking row.");
+                }
             }
         }
 
@@ -264,6 +310,7 @@ namespace T9StrokeNeo
             if (word.Length > 0 && char.IsPunctuation(word, 0)) return 0;
             if (form == Form.SimplifiedOnly) return exact ? 7 : 8;
             if (exact && familiar) return 0;
+            if (exact && form == Form.HongKongAlternative) return 1;
             if (exact)
             {
                 bool extension = word.Length == 2 && char.IsSurrogatePair(word, 0) ||

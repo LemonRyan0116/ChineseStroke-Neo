@@ -3,7 +3,8 @@
 數位發展部，CNS11643中文標準交換碼全字庫網站，https://www.cns11643.gov.tw。
 Ministry of Digital Affairs, CNS11643 Chinese Standard Interchange Code Official Website.
 Dataset 5961, 2026-08-05 snapshot, government open data license version 1.0.
-Neo uses the official stroke sequences and Unicode mappings to build its dictionary and regenerate phrase codes.
+Neo uses the official stroke sequences, Unicode mappings and CNS component IDs. The project applies its own bounded input compatibility rules to generate alternate stroke and phrase codes.
+Neo 以官方筆順、Unicode 對照及部件編號建置。常見替代筆順由 Neo 的有限部件規則產生，詞語保留主碼並可加一個組合碼。
 [政府資料開放授權條款第 1 版](https://data.gov.tw/license) · [官方資料集](https://data.gov.tw/dataset/5961)
 NEO-LANG-002 使用 `neo-language-v1` 格式，固定檔案及雜湊見 [來源清單](language/sources.json)。下列第三方資料製成唯讀統計與字形標記，原始語料留在模型建置環境。
 

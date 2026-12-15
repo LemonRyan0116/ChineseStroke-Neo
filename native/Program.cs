@@ -9,9 +9,9 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("ChineseStroke Neo")]
 [assembly: AssemblyProduct("ChineseStroke Neo")]
-[assembly: AssemblyVersion("0.6.0.0")]
-[assembly: AssemblyFileVersion("0.6.0.0")]
-[assembly: AssemblyInformationalVersion("0.6.0-beta.1")]
+[assembly: AssemblyVersion("0.7.0.0")]
+[assembly: AssemblyFileVersion("0.7.0.1")]
+[assembly: AssemblyInformationalVersion("0.7.0-beta.1")]
 
 namespace T9StrokeNeo
 {
@@ -20,10 +20,16 @@ namespace T9StrokeNeo
         [STAThread]
         private static int Main(string[] args)
         {
+#if NEO_FIELD_DIAGNOSTICS
+            if (args.Length == 1 && args[0] == "--diag-smoke")
+                return RuntimeDiagnostics.Smoke();
+#endif
             if (args.Length == 2 && args[0] == "--test-portable-host")
                 return PortableSmoke.Host(args[1]);
             if (args.Length == 2 && args[0] == "--test-portable-direct")
                 return PortableSmoke.Run(args[1]);
+            if (args.Length == 3 && args[0] == "--stroke-trace")
+                return StrokeRankTrace.Run(args[1], args[2]);
             if (args.Length == 3 && args[0] == "--rank-audit")
                 return RankAudit.Run(args[1], args[2]);
             if (args.Length >= 2 && args[0] == "--self-test")
@@ -33,10 +39,10 @@ namespace T9StrokeNeo
             Application.SetCompatibleTextRenderingDefault(false);
             bool sessionOnly = args.Contains("--read-only") || args.Contains("--session-only");
             bool persistLearning = args.Contains("--portable-write");
-            if (args.Any(arg => arg != "--read-only" && arg != "--session-only" && arg != "--portable-write" && arg != "--no-learning") ||
+            if (args.Any(arg => arg != "--read-only" && arg != "--session-only" && arg != "--portable-write" && arg != "--no-learning" && arg != "--legacy-language" && arg != "--statistical-language") ||
                 (sessionOnly && persistLearning))
             {
-                MessageBox.Show("用法：Neo.exe [--read-only | --session-only | --portable-write] [--no-learning]", "ChineseStroke Neo");
+                MessageBox.Show("用法：Neo.exe [--read-only | --session-only | --portable-write] [--no-learning] [--statistical-language | --legacy-language]", "ChineseStroke Neo");
                 return 2;
             }
             try
@@ -45,7 +51,15 @@ namespace T9StrokeNeo
                 using (var context = new ApplicationContext())
                 using (var portable = new PortableInput(session, context.ExitThread))
                 {
+                    if (!args.Contains("--legacy-language"))
+                    {
+                        session.EnableLanguageV3(background: true);
+                        if (!args.Contains("--statistical-language")) session.EnableTransformer(background: true);
+                    }
                     session.PlayLifecycleSound(true);
+#if NEO_FIELD_DIAGNOSTICS
+                    if (!sessionOnly) portable.StartDiagnostics();
+#endif
                     portable.StartAutomatic();
                     Application.Run(context);
                     session.PlayLifecycleSound(false);
@@ -57,6 +71,15 @@ namespace T9StrokeNeo
                 return 1;
             }
             return 0;
+        }
+
+        internal static string BuildCheckpoint()
+        {
+            using (var stream = typeof(Program).Assembly.GetManifestResourceStream("BuildCommit"))
+            {
+                if (stream == null) return "unversioned";
+                using (var reader = new StreamReader(stream, Encoding.ASCII)) return reader.ReadToEnd();
+            }
         }
 
         private static int SelfTest(string report, string personalPath)
@@ -80,16 +103,71 @@ namespace T9StrokeNeo
                     results.Add(word + " " + string.Join(" / ", codes));
                 }
 #if NEO_CNS
-                Require(entries.Count(entry => entry.Code != "p" && HongKongVocabulary.Elements(entry.Word).Count() == 1) == 76281,
+                Require(entries.Where(entry => entry.Code != "p" && HongKongVocabulary.Elements(entry.Word).Count() == 1)
+                    .Select(entry => entry.Word).Distinct(StringComparer.Ordinal).Count() == 76281,
                     "Incomplete official CNS resource");
-                Require(dictionary.Codes("喺").SequenceEqual(new[] {"ikuoiuojoujioj"}) &&
-                    dictionary.Codes("𨋢").SequenceEqual(new[] {"uikuuuijujou"}), "Official Cantonese and supplementary glyph codes");
+                foreach (var sample in new[] {
+                    new Entry("懂", "jjiuiiouikuuiuu"), new Entry("懂", "jjiuiuiouikuuiuu"),
+                    new Entry("忄", "jji"), new Entry("甚", "uiiuuuojk"), new Entry("突", "jjkojuojj"),
+                    new Entry("氵", "jju"), new Entry("了", "ki"), new Entry("之", "jkj"),
+                    new Entry("學", "oiuuojojkuujkkiu"), new Entry("情", "jjiuuiuikuu"),
+                    new Entry("海", "jjuoukkjuj"), new Entry("湛", "jjuuiiuuuojk"),
+                    new Entry("穿", "jjkojukio"), new Entry("孩", "kiujukooj"), new Entry("泛", "jjuojkj"),
+                    new Entry("覺", "oiuuojojkuujkikuuuok"), new Entry("掃", "uiukuujkiki")
+                })
+                    Require(dictionary.Candidates(sample.Code, null).Contains(sample.Word) &&
+                        dictionary.Candidates(sample.Code, null, exactOnly: true).Contains(sample.Word),
+                        "Missing compatibility mapping in default or exact search: " + sample.Word + " " + sample.Code);
+                Require(dictionary.Candidates("uikiuu", null, exactOnly: true).Contains("再") &&
+                    dictionary.Candidates("uikiuu", null, exactOnly: true).Contains("再") &&
+                    dictionary.Candidates("ikuuij", null).Take(5).Contains("吓"),
+                    "Canonical 再 and Hong Kong 吓 remain available by complete strokes");
+                Require(dictionary.Codes("喺").First() == "ikuoiuojoujioj" &&
+                    dictionary.Codes("𨋢").First() == "uikuuuijujou", "Official Cantonese and supplementary glyph codes");
 #else
                 Require(dictionary.WordCount > 90000, "Incomplete resource");
 #endif
+                var adaptive = new StrokeDictionary(new[] {
+                    new Entry("甲", "uuuiiiiio"),
+                    new Entry("乙", "uuuiiiii", mobile: true),
+                    new Entry("丙", "uuuiiioj", mobile: true),
+                });
+                Require(adaptive.Candidates("uuuiiiii", null).SequenceEqual(new[] {"甲", "乙"}) &&
+                    adaptive.Candidates("uuuiiiii", null, exactOnly: true).SequenceEqual(new[] {"乙"}),
+                    "Mobile code preserves the regular lead and is valid in complete-code mode");
+                Require(adaptive.Candidates("uuuiiiio", null).Contains("甲") &&
+                    !adaptive.Candidates("uuuiiiio", null, exactOnly: true).Contains("甲") &&
+                    adaptive.Candidates("uuuliiii", null).SequenceEqual(new[] {"甲"}),
+                    "Single-edit fallback is separate from complete codes and wildcard matching");
+                var predictionFixture = new StrokeDictionary(new[] {
+                    new Entry("甲", "uio"), new Entry("乙", "ui"), new Entry("丙", "uiou"), new Entry("丁", "uioi"),
+                    new Entry("戊", "uioo"), new Entry("己", "uioj"), new Entry("庚", "uiok"), new Entry("辛", "oj"),
+                    new Entry("壬", "uiojj"), new Entry("癸", "uiojk")
+                });
+                var withPredictions = new List<string> {"甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"};
+                predictionFixture.PromotePredictions("ui", withPredictions, new[] {"一", "二", "三", "四", "五", "壬", "辛"});
+                Require(withPredictions.IndexOf("壬") == 2 && withPredictions.IndexOf("辛") == 8 &&
+                    withPredictions[0] == "甲" && withPredictions[1] == "乙" && withPredictions.Count == 10,
+                    "Earlier exact results are preserved, matching rank-six prediction rises, and a nonmatch stays unpromoted");
                 Require(dictionary.Candidates("ol", null).Contains("人"), "Wildcard");
-                Require(dictionary.Candidates("p", null)[9] == "：", "Punctuation order");
+                var marks = dictionary.Candidates("p", null);
+                Require(marks[9] == "：" && marks.Skip(12).SequenceEqual(
+                    new[] {"『", "』", "《", "》", "〈", "〉", "“", "”", "‘", "’", "……", "——"}), "P menu order and Hong Kong typography");
+                const string ascii = ".,?!:;()[]{}\\<>";
+                const string wide = "。，？！：；（）「」『』、《》";
+                Require(ascii.Select(value => PortableInput.TranslatePunctuation(value, true, false)).SequenceEqual(wide) &&
+                    ascii.Select(value => PortableInput.TranslatePunctuation(value, false, false)).SequenceEqual(ascii) &&
+                    PortableInput.TranslatePunctuation('.', true, true) == '.' &&
+                    PortableInput.TranslatePunctuation('?', true, true) == '？' &&
+                    PortableInput.TranslatePunctuation('/', true, false) == '/', "Chinese, halfwidth and numeric punctuation");
                 var controls = new NeoPreferences();
+                int verifiedChecks = 0;
+                Func<bool> verified = () => { verifiedChecks++; return true; };
+                Require(PortableInput.CanKeepFailedSelection(0, true, verified) &&
+                    !PortableInput.CanKeepFailedSelection(1, true, verified) &&
+                    !PortableInput.CanKeepFailedSelection(0, false, verified) &&
+                    !PortableInput.CanKeepFailedSelection(0, true, () => false) && verifiedChecks == 1,
+                    "Only a selected word with zero insertion and freshly verified focus can enter Compose");
                 Require(PortableInput.HandledKey(Keys.J, false, false, controls) && !PortableInput.HandledKey(Keys.A, true, true, controls) &&
                     !PortableInput.HandledKey(Keys.Tab, true, true, controls) && !PortableInput.HandledKey(Keys.D1, false, false, controls) &&
                     PortableInput.HandledKey(Keys.D1, true, true, controls), "Portable key allow-list");
@@ -98,18 +176,61 @@ namespace T9StrokeNeo
                     "Queue digit behind an unprocessed stroke without capturing ordinary letters");
                 Require(controls.PageDirection(Keys.Space) == 1 && !controls.Commits(Keys.Space) && controls.Commits(Keys.Enter) &&
                     !PortableInput.HandledKey(Keys.Space, false, false, controls), "Space pages only when there are candidates");
+                Require(PortableInput.HandledKey(Keys.Back, false, true, controls) &&
+                    PortableInput.HandledKey(Keys.Escape, false, true, controls) &&
+                    !PortableInput.HandledKey(Keys.Back, false, false, controls) &&
+                    !PortableInput.HandledKey(Keys.Escape, false, false, controls) &&
+                    PortableInput.HandledKey(Keys.Back, true, false, controls) &&
+                    PortableInput.HandledKey(Keys.Back, false, false, controls, strokePending: true),
+                    "Backspace and Esc are scoped to prediction or composition");
+                var custom = controls.Copy();
+                Require(custom.TrySetKey(InputAction.Punctuation, Keys.B) &&
+                    custom.TrySetKey(InputAction.Cancel, Keys.F3) && custom.TrySetKey(InputAction.Erase, Keys.F4) &&
+                    custom.TrySetKey(InputAction.Commit, Keys.Escape) &&
+                    custom.TrySetKey(InputAction.Next, Keys.OemMinus) == false &&
+                    custom.StrokeFor(Keys.B) == 'p' && custom.StrokeFor(Keys.P) == '\0' &&
+                    PortableInput.HandledKey(Keys.F3, false, true, custom) &&
+                    PortableInput.HandledKey(Keys.F4, false, true, custom) &&
+                    PortableInput.HandledKey(Keys.Back, false, true, custom),
+                    "Custom P, commit, cancel, erase and page-key priority");
                 var shift = new ShiftTap();
                 shift.Observe(Keys.LShiftKey, true, false);
                 shift.Observe(Keys.A, true, false);
                 Require(!shift.Observe(Keys.LShiftKey, false, false), "Shift+A does not change mode");
                 shift.Observe(Keys.RShiftKey, true, false);
                 Require(shift.Observe(Keys.RShiftKey, false, false), "Shift tap changes mode");
+                var activeWindow = new IntPtr(101);
+                var focusWindow = new IntPtr(102);
+                int then = int.MaxValue - 180;
+                var denied = new PortableInput.RejectedFocusPoll(activeWindow, focusWindow, 8, 9, 10, then);
+                Require(denied.ShouldWait(activeWindow, focusWindow, 8, 9, 10, unchecked(then + 181)) &&
+                    !denied.ShouldWait(activeWindow, focusWindow, 8, 9, 10, unchecked(then + PortableInput.IdleFocusPollMilliseconds)),
+                    "Stable denial retries are bounded across TickCount wrap");
+                Require(!default(PortableInput.RejectedFocusPoll).ShouldWait(activeWindow, focusWindow, 8, 9, 10, then) &&
+                    !denied.ShouldWait(new IntPtr(103), focusWindow, 8, 9, 10, then) &&
+                    !denied.ShouldWait(activeWindow, new IntPtr(103), 8, 9, 10, then) &&
+                    !denied.ShouldWait(activeWindow, focusWindow, 7, 9, 10, then) &&
+                    !denied.ShouldWait(activeWindow, focusWindow, 8, 8, 10, then) &&
+                    !denied.ShouldWait(activeWindow, focusWindow, 8, 9, 11, then),
+                    "Native host changes and UIA focus events invalidate a denial");
+                Require(PortableInput.IsStableEditableRejection(PortableInput.EditableResult.PasswordUnknown) &&
+                    PortableInput.IsStableEditableRejection(PortableInput.EditableResult.ReadOnlyOrUnknown) &&
+                    PortableInput.IsStableEditableRejection(PortableInput.EditableResult.PatternUnavailable) &&
+                    !PortableInput.IsStableEditableRejection(PortableInput.EditableResult.Password) &&
+                    !PortableInput.IsStableEditableRejection(PortableInput.EditableResult.FocusUnavailable) &&
+                    !PortableInput.IsStableEditableRejection(PortableInput.EditableResult.Allowed),
+                    "Only measured stable rejection reasons defer timer retries");
                 var work = new Rectangle(0, 0, 1200, 700);
                 var popupSize = new Size(420, 42);
                 Require(CandidatePopup.Place(work, new Rectangle(200, 15, 700, 36), popupSize, null) == new Point(200, 57) &&
                     CandidatePopup.Place(work, new Rectangle(600, 653, 10, 25), popupSize, null) == new Point(600, 605) &&
                     CandidatePopup.Place(work, Rectangle.Empty, popupSize, new Point(990, -40)) == new Point(780, 0),
                     "Candidate positioning below, above, and dragged on screen");
+                var tallField = new Rectangle(20, 20, 700, 665);
+                var tallPopup = new Size(420, 88);
+                var side = new Rectangle(CandidatePopup.Place(work, tallField, tallPopup, null), tallPopup);
+                Require(work.Contains(side) && !side.IntersectsWith(tallField),
+                    "Candidate positioning beside an editor when neither vertical slot fits");
                 foreach (int dpi in new[] {96, 120, 144, 192})
                 {
                     var monitor = new Rectangle(-1920, -180, 1920, 1080);
@@ -140,7 +261,7 @@ namespace T9StrokeNeo
                     "Win32 INPUT ABI");
                 var practicalCodes = dictionary.Codes("擬");
 #if NEO_CNS
-                Require(practicalCodes.SequenceEqual(new[] {"ukuukouuojkjkiuoj"}), "Official code for 擬");
+                Require(practicalCodes.First() == "ukuukouuojkjkiuoj", "Official code for 擬");
 #else
                 Require(practicalCodes.Count == 3, "Three Rime source codes for 擬");
 #endif
@@ -149,10 +270,18 @@ namespace T9StrokeNeo
                     dictionary.Candidates(code, null, exactOnly: true).Contains("擬")),
                     "Practical mid-frequency glyph keeps all source codes and leads rare partial matches");
 #if NEO_CNS
+                foreach (var mobile in new[] {new Entry("以", "kjoj"), new Entry("求", "uiujojj"),
+                    new Entry("有", "uoikuu"), new Entry("冇", "uoik"), new Entry("球", "uuiuuiujojj")})
+                {
+                    Require(dictionary.Candidates(mobile.Code, null).First() == mobile.Word &&
+                        dictionary.Candidates(mobile.Code, null, exactOnly: true).Contains(mobile.Word),
+                        "Mobile stroke compatibility: " + mobile.Word + " " + mobile.Code);
+                    results.Add(mobile.Word + " " + mobile.Code.ToUpperInvariant() + " = Top-1, exact match");
+                }
                 var matching = dictionary.Candidates("ukukuu", null);
                 Require(matching[0] == "掃" && !matching.Contains("𘥢") && !matching.Contains("𘭠"), "HK candidate preference for CNS codes");
                 Require(dictionary.Candidates("ukukuu", null, exactOnly: true).Contains("扫"), "Exact-only and variant availability");
-                Require(dictionary.Codes("按鈕").Count == 1 && dictionary.Codes("揾到").Count > 0, "HK phrases encoded from official strokes");
+                Require(dictionary.Codes("按鈕").Count >= 1 && dictionary.Codes("揾到").Count > 0, "HK phrases encoded from official strokes");
                 Require(matching.Take(5).Contains("掃描"), "HK phrase prefix");
                 Require(dictionary.Candidates("kkiojjouiu", null).First() == "隱", "Official prefix puts 隱 first");
 #else
@@ -223,16 +352,53 @@ namespace T9StrokeNeo
                 CheckPortableStorage(directory);
                 CheckPreferences(directory);
                 int[] expiredTarget;
-                Require(!PortableInput.TryReadEditable(out expiredTarget, delegate
+                Require(PortableInput.ReadEditableResult(out expiredTarget, delegate
                 {
                     throw new System.Windows.Automation.ElementNotAvailableException();
-                }) && expiredTarget == null, "A removed Windows text field is rejected without throwing");
+                }) == PortableInput.EditableResult.FocusUnavailable && expiredTarget == null,
+                    "A removed Windows text field is rejected without throwing");
                 int previewTheme;
                 string settingsPreview = Environment.GetEnvironmentVariable("T9_NEO_TEST_SETTINGS_PREVIEW");
                 using (var session = new NeoSession(false, false, Path.GetDirectoryName(Path.GetFullPath(report)), preferencesReadOnly: true))
                 using (var adapter = new PortableInput(session, delegate { }))
                 {
                     Require(Application.OpenForms.Count == 0, "Portable startup does not construct an application form");
+                    session.EnableLanguageV3(background: false);
+                    session.EnableTransformer(background: false);
+                    foreach (string previous in new[] {"我", "香港", "今晚", "今天", "我們"})
+                        session.CommitSuggestions(previous, new[] {previous});
+                    results.Add("Build " + BuildCheckpoint());
+                    results.Add(session.LanguageStatus);
+                    SmartCompose.SelfTest(session, results);
+                    bool nativeText;
+                    Require(PortableInput.IsComposeTextIntent(true, true, true, 0, 1, out nativeText) && !nativeText &&
+                        PortableInput.IsComposeTextIntent(true, true, true, 1, 1, out nativeText) && nativeText &&
+                        !PortableInput.IsComposeTextIntent(true, true, true, 2, 1, out nativeText) &&
+                        !PortableInput.IsComposeTextIntent(true, true, false, 0, 1, out nativeText) &&
+                        !PortableInput.IsComposeTextIntent(false, true, true, 0, 1, out nativeText) &&
+                        !PortableInput.IsComposeTextIntent(true, false, true, 0, 1, out nativeText),
+                        "Compose entry distinguishes virtual text, native text and unknown focus");
+                    var entryPreferences = new NeoPreferences();
+                    Require(PortableInput.CanStartComposeWithQ(Keys.Q, true, true, true, entryPreferences) &&
+                        !PortableInput.CanStartComposeWithQ(Keys.Q, false, true, true, entryPreferences) &&
+                        !PortableInput.CanStartComposeWithQ(Keys.Q, true, false, true, entryPreferences) &&
+                        !PortableInput.CanStartComposeWithQ(Keys.Q, true, true, false, entryPreferences),
+                        "Q requires an unmodified Chinese key and a verified focused text control");
+                    Require(entryPreferences.TrySetKey(InputAction.Horizontal, Keys.Q) &&
+                        !PortableInput.CanStartComposeWithQ(Keys.Q, true, true, true, entryPreferences),
+                        "Custom Q binding takes priority over Compose entry");
+                    entryPreferences.ComposeApplications = NeoPreferences.NormalizeComposeApplications(
+                        " fixture.exe, FIXTURE.EXE, D:\\invalid.exe, , another.exe");
+                    Require(entryPreferences.ComposeApplications == "fixture.exe, another.exe" &&
+                        entryPreferences.PrefersCompose("FIXTURE.EXE") && !entryPreferences.PrefersCompose("default.exe"),
+                        "Adaptive Compose is bound to explicit application preferences");
+                    results.Add("PASS: Q entry policy, custom bindings and adaptive per-application preferences.");
+                    using (var preview = new CandidatePopup(delegate { }, delegate { }, delegate { }))
+                    {
+                        preview.Opacity = 0;
+                        preview.CheckLayout(Environment.GetEnvironmentVariable("T9_NEO_TEST_MIXED_CANDIDATES"));
+                    }
+                    results.Add("PASS: Candidate tile and arrow bounds at 96/120/144/192 DPI in both themes.");
                     Require(session.ReverseRows("龘").Any(row => row.Length > 45), "Reverse lookup long code");
                     Require(session.ReverseRows("圖標和按").Count() == 4, "Reverse lookup decomposes unlisted phrase");
                     if (!string.IsNullOrEmpty(settingsPreview))
@@ -264,10 +430,9 @@ namespace T9StrokeNeo
             using (var popup = new CandidatePopup(delegate { }, delegate { }, delegate { }))
             {
                 popup.Opacity = 0;
-                popup.PageCount = Math.Max(1, (words.Count + 9) / 10);
                 foreach (int width in new[] {1100, 650})
                 {
-                    popup.Display("oj", words.Take(10).ToArray(), 0, 0, false, words.Count > 10,
+                    popup.Display("oj", words, 0,
                         new Rectangle(0, 0, width, 400), new Rectangle(40, 40, 1, 21), true,
                         session.PrecisionDark, session.CandidateFontSize);
                     Application.DoEvents();
@@ -346,7 +511,7 @@ namespace T9StrokeNeo
             try
             {
                 var defaults = NeoPreferences.Load(path);
-                Require(defaults.StartupSound && defaults.ExitSound && !defaults.FollowFocus &&
+                Require(defaults.StartupSound && defaults.ExitSound && defaults.ChinesePunctuation && !defaults.FollowFocus &&
                     defaults.Hotkey == NeoPreferences.DefaultHotkey && !File.Exists(path), "Product defaults do not write on load");
                 new NeoPreferences {Theme = 0, CandidateSize = 2, FollowFocus = true, TapShift = false,
                     SpacePages = false, TabCommits = true, AutoActivate = false}.Save(path);
@@ -355,6 +520,10 @@ namespace T9StrokeNeo
                     !preferences.TapShift && !preferences.SpacePages && preferences.TabCommits && !preferences.AutoActivate &&
                     preferences.Commits(Keys.Space) && preferences.Commits(Keys.Tab),
                     "Theme, size and focus preferences round trip");
+                Require(preferences.ChinesePunctuation, "Chinese punctuation defaults on");
+                File.WriteAllLines(path, File.ReadAllLines(path).Take(16));
+                Require(NeoPreferences.Load(path).ChinesePunctuation, "Existing settings default to Chinese punctuation");
+                preferences.ChinesePunctuation = false;
                 preferences.Theme = 2;
                 preferences.Hotkey = Keys.Control | Keys.Shift | Keys.K;
                 preferences.StartupSound = false;
@@ -425,13 +594,22 @@ namespace T9StrokeNeo
                     settings.Preferences.Theme = 0;
                     Require(settings.PersistPreferences() == null && File.Exists(path), "Explicit save");
                     var binding = Keys.Control | Keys.Shift | Keys.D7;
-                    Require(!settings.TryChangeHotkey(binding, key => false) &&
-                        settings.Preferences.Hotkey == NeoPreferences.DefaultHotkey &&
-                        !settings.TryChangeHotkey(Keys.D7, key => true) &&
-                        settings.TryChangeHotkey(binding, key => key == binding) && settings.Preferences.Hotkey == binding,
-                        "Failed registration preserves the active binding and bare keys are rejected");
-                    Require(settings.TryChangeHotkey(NeoPreferences.DefaultHotkey, key => true) &&
-                        settings.Preferences.Hotkey == NeoPreferences.DefaultHotkey, "Restore default binding");
+                    var defaultDirect = NeoPreferences.DefaultHotkey;
+                    var defaultCompose = NeoPreferences.DefaultComposeHotkey;
+                    Require(!settings.TryChangeShortcuts(binding, defaultCompose, (direct, compose) => false) &&
+                        settings.Preferences.Hotkey == defaultDirect &&
+                        settings.Preferences.ComposeHotkey == defaultCompose &&
+                        !settings.TryChangeShortcuts(Keys.D7, defaultCompose, null) &&
+                        !settings.TryChangeShortcuts(binding, binding, null) &&
+                        settings.TryChangeShortcuts(defaultDirect, binding, (direct, compose) => compose == binding) &&
+                        settings.Preferences.ComposeHotkey == binding,
+                        "Failed registration keeps both bindings; bare keys and duplicate hotkeys are rejected");
+                    Require(settings.PersistPreferences() == null && NeoPreferences.Load(path).ComposeHotkey == binding,
+                        "Compose shortcut persisted with existing settings");
+                    Require(settings.TryChangeShortcuts(defaultDirect, Keys.None, null) &&
+                        settings.PersistPreferences() == null && NeoPreferences.Load(path).ComposeHotkey == Keys.None,
+                        "Compose shortcut can be disabled independently");
+                    Require(settings.TryChangeShortcuts(defaultDirect, defaultCompose, null), "Restore default shortcuts");
                     settings.Preferences.Storage = StorageMode.Automatic;
                     Require(settings.PersistPreferences() == null && NeoPreferences.Load(path).Storage == StorageMode.Automatic,
                         "Automatic mode persisted");
@@ -546,6 +724,18 @@ namespace T9StrokeNeo
                 !historyWritable ? "只在工作階段學習" : "可寫入個人字頻 · 使用程式資料夾";
         }
 
+#if NEO_FIELD_DIAGNOSTICS
+        internal string DiagnosticSettingsMode { get { return EffectiveStorage.ToString(); } }
+        internal string DiagnosticLearningMode
+        {
+            get { return !history.Enabled ? "Off" : !HistoryCanWrite ? "SessionOnly" :
+                AutomaticHistory ? "PersistentAutomatic" : "PersistentManual"; }
+        }
+        internal int DiagnosticLearnedWords { get { return history.Counts.Count; } }
+        internal int DiagnosticContexts { get { return history.ContextCount; } }
+        internal int DiagnosticContextPairs { get { return history.PairCount; } }
+        internal long DiagnosticLearningEvictions { get { return history.Evictions; } }
+#endif
         internal string StorageStatus { get { return historyStatus; } }
         internal bool FollowFocus { get { return preferences.FollowFocus; } }
         internal NeoPreferences Preferences { get { return preferences; } }
@@ -635,9 +825,189 @@ namespace T9StrokeNeo
             panel.Controls.Add(note);
         }
 
+        private V3StrokePhrases v3StrokePhrases;
+        private ColdPredictions coldPredictions;
+        private volatile NativeLanguageV3 languageV3;
+        private readonly object transformerLifetime = new object();
+        private volatile NativeTransformer transformer;
+        private bool transformerClosed, transformerStarted;
+        private volatile string transformerStatus = "未啟用";
+        private volatile string v3Status = "未啟用";
+
+        internal string LanguageStatus
+        {
+            get
+            {
+                var neural = transformer;
+                string status = neural == null ? transformerStatus : neural.IsAvailable ?
+                    "已載入，成功推理 " + neural.InferenceCalls + " 次" : "推理失敗，已回退";
+                return "V3 " + v3Status + " · Transformer " + status;
+            }
+        }
+        internal bool IsTransformerLoaded { get { return transformer != null && transformer.IsAvailable; } }
+
+        internal void EnableTransformer(bool background)
+        {
+            if (!LanguageV3Configured) { transformerStatus = "缺少 V3 模型，採用統計回退"; return; }
+            lock (transformerLifetime)
+            {
+                if (transformerStarted || transformerClosed) return;
+                transformerStarted = true;
+                transformerStatus = "載入中";
+            }
+            if (background) System.Threading.ThreadPool.QueueUserWorkItem(_ => LoadTransformer());
+            else LoadTransformer();
+        }
+
+        private void LoadTransformer()
+        {
+            string status;
+            var loaded = NativeTransformer.TryLoad(out status);
+            lock (transformerLifetime)
+            {
+                if (!transformerClosed)
+                {
+                    transformerStatus = status;
+                    transformer = loaded;
+                }
+                else if (loaded != null) loaded.Dispose();
+            }
+        }
+        private bool LanguageV3Configured { get; set; }
+        internal bool UsesCommitContext { get { return LanguageV3Configured || coldPredictions != null; } }
+
+        internal void EnableLanguageV3(bool background)
+        {
+            if (UsesCommitContext) return;
+            coldPredictions = ColdPredictions.Load();
+            var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("LanguageV3Hash");
+            if (resource == null) { v3Status = "建置沒有模型指紋"; return; }
+            string expected;
+            using (var reader = new StreamReader(resource, Encoding.ASCII)) expected = reader.ReadToEnd();
+            string path = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "Neo.Language.v3.bin");
+            if (!File.Exists(path)) { v3Status = "找不到模型檔案"; return; }
+            LanguageV3Configured = true;
+            v3Status = "載入中";
+            if (background) System.Threading.ThreadPool.QueueUserWorkItem(_ => LoadLanguageV3(path, expected));
+            else LoadLanguageV3(path, expected);
+        }
+
+        private void LoadLanguageV3(string path, string expected)
+        {
+            try
+            {
+                var model = NativeLanguageV3.Load(path, expected);
+                v3StrokePhrases = V3StrokePhrases.Load();
+                languageV3 = model;
+                v3Status = "已載入";
+            }
+            catch (IOException) { v3Status = "模型無法讀取"; }
+            catch (UnauthorizedAccessException) { v3Status = "模型無法存取"; }
+            catch (InvalidDataException) { v3Status = "模型格式或指紋不符"; }
+        }
+
+        private bool CanOfferLanguageV3(string word)
+        {
+            if (word.Length == 0 || word.Length > 16) return false;
+            foreach (string glyph in HongKongVocabulary.Elements(word))
+                if (dictionary.Codes(glyph).Count == 0 ||
+                    HongKongVocabulary.GetRanking(glyph).Form == HongKongVocabulary.Form.SimplifiedOnly)
+                    return false;
+            return true;
+        }
+
+        internal string[] CommitSuggestions(string previous, string[] context)
+        {
+            var offers = StatisticalCommitSuggestions(previous, context);
+            var model = languageV3;
+            var neural = transformer;
+            if (offers.Length < 2 || neural == null || !neural.IsAvailable || model == null ||
+                context.Length == 0 ||
+                history.Suggest(previous, Array.Empty<string>()).Length != 0)
+                return offers;
+            return neural.Rerank(offers, context, model.ProtectsCantonese(context));
+        }
+
+        private string[] StatisticalCommitSuggestions(string previous, string[] context)
+        {
+            if (coldPredictions != null && context.Length == 1 && context[0] == previous)
+            {
+                var completions = coldPredictions.Lookup(previous).Where(CanOfferLanguageV3).Take(10).ToArray();
+                var legacyCold = HongKongVocabulary.Suggest(previous).Where(CanOfferCommittedTerm);
+                if (completions.Length > 0 || HongKongVocabulary.Elements(previous).Count() == 1)
+                {
+                    var cold = history.Suggest(previous, completions.Concat(legacyCold).Distinct(StringComparer.Ordinal).ToArray())
+                        .Where(CanOfferCommittedTerm).Take(10).ToArray();
+                    return cold.Length > 0 ? cold : GroundedContinuations(previous, context, languageV3);
+                }
+            }
+            var model = languageV3;
+            if (context.Length == 0) return Suggestions(previous);
+            if (model == null)
+            {
+                var pending = Suggestions(previous);
+                return pending.Length > 0 ? pending : GroundedContinuations(previous, context, null);
+            }
+            var legacy = HongKongVocabulary.Suggest(previous).Where(word => dictionary.Codes(word).Count > 0).ToArray();
+            if (model.ProtectsCantonese(context))
+            {
+                var protectedOffers = history.Suggest(previous, legacy).Where(CanOfferCommittedTerm).ToArray();
+                return protectedOffers.Length > 0 ? protectedOffers : GroundedContinuations(previous, context, model);
+            }
+            var proposed = model.Predict(0, context, previous, 20).Where(CanOfferLanguageV3).Take(10).ToArray();
+            var phrases = model.Predict(1, context, previous, 20).Where(CanOfferLanguageV3).Take(10).ToArray();
+            var combined = new List<string>(20);
+            for (int i = 0; i < Math.Max(proposed.Length, phrases.Length) && combined.Count < 10; i++)
+            {
+                if (i < proposed.Length && !combined.Contains(proposed[i])) combined.Add(proposed[i]);
+                if (i < phrases.Length && combined.Count < 10 && !combined.Contains(phrases[i])) combined.Add(phrases[i]);
+            }
+            var defaults = legacy.Take(3).Concat(combined).Concat(legacy).Distinct(StringComparer.Ordinal).ToArray();
+            var offers = history.Suggest(previous, defaults)
+                .Where(word => combined.Contains(word) || CanOfferCommittedTerm(word)).Take(20).ToArray();
+            return offers.Length > 0 ? offers : GroundedContinuations(previous, context, model);
+        }
+
+        private string[] GroundedContinuations(string previous, string[] context, NativeLanguageV3 model)
+        {
+            var result = new List<string>(10);
+            if (coldPredictions != null && previous.Length > 0)
+            {
+                int first = System.Globalization.StringInfo.GetNextTextElement(previous).Length;
+                result.AddRange(coldPredictions.Lookup(previous).Where(CanOfferLanguageV3).Take(10));
+                if (result.Count == 0 && first < previous.Length)
+                    result.AddRange(coldPredictions.Lookup(previous.Substring(first)).Where(CanOfferLanguageV3).Take(10));
+            }
+            if (result.Count == 0 && model != null)
+                result.AddRange(model.ObservedCharacters(context, previous).Where(CanOfferLanguageV3).Take(10));
+            return result.ToArray();
+        }
+
+        private bool CanOfferCommittedTerm(string word)
+        {
+            return dictionary.Codes(word).Count > 0 || CanOfferLanguageV3(word);
+        }
+
+        internal bool IsLanguageV3Loaded { get { return languageV3 != null; } }
+
         internal List<string> PortableCandidates(string strokes, string previous)
         {
-            return dictionary.Candidates(strokes, history.Enabled ? history.Counts : null, Suggestions(previous), preferences.CompleteCodesOnly);
+            return StrokeCandidates(strokes, previous, preferences.CompleteCodesOnly);
+        }
+
+        internal List<string> ContextualStrokeCandidates(string strokes, string previous, string[] predictions)
+        {
+            var matches = PortableCandidates(strokes, previous);
+            dictionary.PromotePredictions(strokes, matches, predictions);
+            return matches;
+        }
+
+        internal List<string> StrokeCandidates(string strokes, string previous, bool exact)
+        {
+            var candidates = dictionary.Candidates(strokes, history.Enabled ? history.Counts : null, Suggestions(previous), exact);
+            if (languageV3 != null && v3StrokePhrases != null)
+                v3StrokePhrases.AddMatches(strokes, candidates, exact);
+            return candidates;
         }
 
         internal string[] Suggestions(string previous)
@@ -675,7 +1045,7 @@ namespace T9StrokeNeo
             return button;
         }
 
-        private static string ShowStrokes(string code) { return string.Concat(code.Select(key => Glyphs[key])); }
+        internal static string ShowStrokes(string code) { return string.Concat(code.Select(key => Glyphs[key])); }
 
         private bool AutomaticHistory { get { return fixtureIndependentHistory || EffectiveStorage == StorageMode.Automatic; } }
 
@@ -764,6 +1134,12 @@ namespace T9StrokeNeo
 
         public void Dispose()
         {
+            lock (transformerLifetime)
+            {
+                transformerClosed = true;
+                if (transformer != null) transformer.Dispose();
+                transformer = null;
+            }
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
             if (HistoryCanWrite && pendingHistory > 0 && AutomaticHistory) SaveHistory();
             Icon.Dispose();

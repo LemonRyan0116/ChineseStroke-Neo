@@ -1,31 +1,19 @@
-# ChineseStroke Neo
+![ChineseStroke Neo — Precision in Every Stroke.](docs/media/release/hero.svg)
 
-![ChineseStroke Neo, Windows portable Public Beta](docs/media/release/hero.svg)
+[**Download for Windows**](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/tag/v0.7.0-beta.1) · [Illustrated guide in Traditional Chinese](docs/QUICK-START.md) · [繁體中文](README.md)
 
-[繁體中文](README.md) · [Release readiness (繁體中文)](docs/RELEASE-READINESS.md)
+ChineseStroke Neo is a free, open-source, offline stroke input tool for Windows. It focuses on Hong Kong Traditional Chinese and Cantonese vocabulary.
 
-ChineseStroke Neo is a portable Windows stroke input tool for Hong Kong Traditional Chinese and Cantonese. Composition, candidates, stroke lookup, and learning run locally. The interface uses Graphite & Jade and supports light and dark themes and configurable bindings.
+**Available now:** v0.7.0-beta.1 for Windows x64. The Portable ZIP includes offline V3 and Transformer ranking. [Release notes](docs/releases/v0.7.0-beta.1.en.md)
 
-**Latest v0.6.0-beta.1 · Public Beta**
+1. Under **Assets** on the Releases page, download the Neo ZIP with `Windows` in its filename. GitHub's Source code downloads are for developers.
+2. Use **Extract All** and open the extracted folder. Double-click `Neo.exe`.
+3. Open Notepad. With Neo in Chinese mode, press `O`, `J`, then `1` to type 人.
 
-[Full Windows ZIP](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/download/v0.6.0-beta.1/ChineseStroke-Neo-0.6.0-beta.1-Windows.zip) · [Neo.exe](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/download/v0.6.0-beta.1/Neo.exe) · [Release notes](https://github.com/LemonRyan0116/ChineseStroke-Neo/releases/tag/v0.6.0-beta.1)
+![Candidate window with 人 in the first position after O and J.](docs/assets/tutorial/candidate.png)
 
-## One-minute tutorial
+Use `U I O J K` for the five strokes, `1–9` and `0` for candidates, and tap `Shift` to switch between Chinese and English. [Keyboard diagram](docs/assets/tutorial/keyboard.svg)
 
-![Five strokes and default keys](docs/media/release/five-strokes.svg)
+Use direct input in a normal text field when Neo candidates appear. If candidates fail to appear in an app such as WhatsApp Desktop or Steam, try Smart Compose in a field that accepts paste. Press `Ctrl+Alt+K` or right-click Neo in the system tray and choose **Smart Compose**. Compose the text, choose **Copy and close**, then click the destination and press `Ctrl+V`. The standalone `Q` shortcut still failed in owner testing. [Compatibility and known limitations](docs/PORTABLE-COMPATIBILITY.md)
 
-Extract the ZIP, double-click `Neo.exe`, focus an ordinary text field, and press **O → J → 1** to type **人**. Try **十** with `U I` or **口** with `I K U`, then use the displayed candidate number. `L` matches one wildcard stroke, `P` opens punctuation, `Space` advances the page, `Enter` commits, `Esc` cancels, and `Backspace` removes a stroke. Tap `Shift` to switch languages or use `Ctrl+Alt+J` to pause or resume input.
-
-![Candidates rendered by the native WinForms interface](docs/media/release/runtime-candidate.png)
-
-## Compatibility and privacy
-
-A physical keyboard verified ordinary text submission and password-field rejection in an isolated standard Win32 fixture. WhatsApp Desktop remains unsupported. Steam has no verified result. Physical cross-app input and mixed DPI await further testing. **NEO-PERF-002 remains P0/Open** for long-session memory growth.
-
-Ordinary writable mode saves changed product preferences in the executable directory. Personal learning stays in memory by default. Choose `--portable-write` explicitly to allow learning storage, `--read-only` or `--session-only` to prevent writes, or `--no-learning` to disable learning and skip reading its file.
-
-## Build and licenses
-
-The full Windows ZIP contains corresponding source, pinned data, attribution, SHA-256, and offline rebuild instructions. Neo's original code is [MIT](LICENSE). See [rebuild and verification](docs/RELEASE-READINESS.md) and [data terms](native/CNS11643-NOTICES.md).
-
-The official CNS dictionary has fewer rare and alternate codes. The executable's About page retains a local-review label. GitHub identifies the actual public beta channel.
+The original Neo code is [MIT-licensed](LICENSE). Data and bundled runtime components carry their own terms. [CNS11643 credits](native/CNS11643-NOTICES.md) · [Third-party notices](native/THIRD_PARTY_NOTICES.md)

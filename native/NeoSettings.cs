@@ -30,16 +30,19 @@ namespace T9StrokeNeo
 
     internal sealed partial class NeoSession
     {
-        internal bool TryChangeHotkey(Keys key, Func<Keys, bool> bindHotkey)
+        internal bool TryChangeShortcuts(Keys direct, Keys compose, Func<Keys, Keys, bool> bindShortcuts)
         {
-            if (!NeoPreferences.IsHotkey(key) || bindHotkey != null && !bindHotkey(key)) return false;
-            preferences.Hotkey = key;
+            if (!NeoPreferences.IsHotkey(direct) || direct == compose ||
+                compose != Keys.None && !NeoPreferences.IsHotkey(compose) ||
+                bindShortcuts != null && !bindShortcuts(direct, compose)) return false;
+            preferences.Hotkey = direct;
+            preferences.ComposeHotkey = compose;
             return true;
         }
 
         internal void OpenSettings() { OpenSettings(null); }
 
-        internal void OpenSettings(string previewFile, Func<Keys, bool> bindHotkey = null)
+        internal void OpenSettings(string previewFile, Func<Keys, Keys, bool> bindShortcuts = null)
         {
             var opening = preferences.Copy();
             var desktop = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -55,6 +58,7 @@ namespace T9StrokeNeo
                 MinimumSize = new Size(Math.Min(580, available.Width), Math.Min(450, available.Height)),
                 Font = font, AutoScaleDimensions = new Size(96, 96), AutoScaleMode = AutoScaleMode.Dpi, Icon = Icon})
             {
+                Func<Keys, Keys, bool> setShortcuts = (direct, compose) => TryChangeShortcuts(direct, compose, bindShortcuts);
                 var layout = new TableLayoutPanel {Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = new Padding(0)};
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 216));
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -149,6 +153,10 @@ namespace T9StrokeNeo
                 var automatic = ToggleSetting("啟動後自動跟隨可輸入欄位");
                 var follow = ToggleSetting("手動啟用後跟隨文字欄");
                 var complete = ToggleSetting("只顯示完整筆畫碼");
+                var punctuation = ToggleSetting("中文標點");
+                var composeQuick = ToggleSetting("Neo 中文模式 · 按 Q 開啟 Smart Compose");
+                var composeApps = new TextBox {Width = 230, MaxLength = 512, AccessibleName = "優先組字的程式",
+                    Margin = new Padding(4), BorderStyle = BorderStyle.None};
                 var startupSound = SoundSwitch("啟動時播放");
                 var exitSound = SoundSwitch("退出時播放");
                 var volume = new NeoSlider {Minimum = 0, Maximum = 100, TickFrequency = 25, SmallChange = 5, LargeChange = 10,
@@ -158,7 +166,7 @@ namespace T9StrokeNeo
                 var previewPane = new NeoPreviewCard {Height = 180, Width = 500, Margin = new Padding(0, 8, 0, 0),
                     AccessibleName = "候選窗即時預覽"};
                 var candidate = new CandidatePopup(delegate { }, delegate { }, delegate { }) {
-                    TopMost = false, TopLevel = false, TabStop = false, CompactPreview = true
+                    TopMost = false, TopLevel = false, TabStop = false
                 };
                 previewPane.Controls.Add(candidate);
                 Action applyPalette = delegate
@@ -187,11 +195,10 @@ namespace T9StrokeNeo
                     int width = PageContentWidth(body, pages[selected]);
                     previewPane.Width = width;
                     var words = PortableCandidates("oj", "");
-                    candidate.PageCount = Math.Max(1, (words.Count + 9) / 10);
                     candidate.ShortcutHints = preferences.PageHint;
                     var language = preferences.KeyFor(InputAction.Language);
                     if (language != Keys.None) candidate.ShortcutHints += "  ·  " + NeoPreferences.KeyLabel(language) + " 中／英";
-                    candidate.Display("oj", words.Take(10).ToArray(), 0, 0, false, words.Count > 10,
+                    candidate.Display("oj", words, 0,
                         new Rectangle(8, 8, Math.Max(1, width - 16), 170), new Rectangle(8, 8, 1, 1),
                         true, PrecisionDark, CandidateFontSize);
                     previewPane.Height = candidate.Bottom + 10;
@@ -222,6 +229,9 @@ namespace T9StrokeNeo
                     follow.Checked = preferences.FollowFocus;
                     follow.Enabled = !automatic.Checked;
                     complete.Checked = preferences.CompleteCodesOnly;
+                    punctuation.Checked = preferences.ChinesePunctuation;
+                    composeQuick.Checked = preferences.ComposeQuickKey;
+                    composeApps.Text = preferences.ComposeApplications;
                     startupSound.Checked = preferences.StartupSound;
                     exitSound.Checked = preferences.ExitSound;
                     volume.Value = preferences.Volume;
@@ -247,6 +257,9 @@ namespace T9StrokeNeo
                     preferences.AutoActivate = automatic.Checked;
                     preferences.FollowFocus = follow.Checked;
                     preferences.CompleteCodesOnly = complete.Checked;
+                    preferences.ChinesePunctuation = punctuation.Checked;
+                    preferences.ComposeQuickKey = composeQuick.Checked;
+                    preferences.ComposeApplications = NeoPreferences.NormalizeComposeApplications(composeApps.Text);
                     preferences.StartupSound = startupSound.Checked;
                     preferences.ExitSound = exitSound.Checked;
                     preferences.Volume = volume.Value;
@@ -256,8 +269,12 @@ namespace T9StrokeNeo
                 };
                 foreach (var choice in new[] {theme, size, storage})
                     choice.SelectedIndexChanged += delegate { changed(); };
-                foreach (var box in new[] {automatic, follow, complete, startupSound, exitSound})
+                foreach (var box in new[] {automatic, follow, complete, punctuation, composeQuick, startupSound, exitSound})
                     box.CheckedChanged += delegate { changed(); };
+                composeApps.Validated += delegate
+                {
+                    if (composeApps.Text != preferences.ComposeApplications) changed();
+                };
                 volume.ValueChanged += delegate { volumeLabel.Text = volume.Value + "%"; };
                 volume.MouseUp += delegate { if (volume.Value != preferences.Volume) changed(); };
                 volume.KeyUp += delegate { if (volume.Value != preferences.Volume) changed(); };
@@ -270,7 +287,8 @@ namespace T9StrokeNeo
                         "還原到開啟設定時的值，並寫入 Neo 資料夾？", dialog.Text, MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question) != DialogResult.Yes) return;
                     var snapshot = (mode == StorageMode.Manual ? savedPreferences : opening).Copy();
-                    if (snapshot.Hotkey != preferences.Hotkey && bindHotkey != null && !bindHotkey(snapshot.Hotkey))
+                    if ((snapshot.Hotkey != preferences.Hotkey || snapshot.ComposeHotkey != preferences.ComposeHotkey) &&
+                        !setShortcuts(snapshot.Hotkey, snapshot.ComposeHotkey))
                     {
                         error = "原有快捷鍵目前無法註冊";
                         refreshStatus();
@@ -292,7 +310,7 @@ namespace T9StrokeNeo
                     if (EffectiveStorage == StorageMode.Automatic) saveChanges();
                 };
 
-                Func<string, InputAction?, NeoFieldRow> bindingRow = (title, action) =>
+                Func<string, InputAction?, bool, NeoFieldRow> makeBindingRow = (title, action, compose) =>
                 {
                     var field = new NeoHotkeyCapture {ReadOnly = true, Width = 175, AccessibleName = title,
                         Cursor = Cursors.Hand, ShortcutsEnabled = false};
@@ -300,7 +318,8 @@ namespace T9StrokeNeo
                     Action refresh = delegate
                     {
                         if (!capturing)
-                            field.Text = action.HasValue ? preferences.BindingLabel(action.Value) : preferences.HotkeyLabel;
+                            field.Text = action.HasValue ? preferences.BindingLabel(action.Value) :
+                                compose ? preferences.ComposeHotkeyLabel : preferences.HotkeyLabel;
                     };
                     Action cancel = delegate
                     {
@@ -331,7 +350,7 @@ namespace T9StrokeNeo
                         bool language = action == InputAction.Language;
                         if (!language && (key == Keys.ShiftKey || key == Keys.ControlKey || key == Keys.Menu)) return true;
                         if (action.HasValue ? preferences.TrySetKey(action.Value, language ? key : binding) :
-                            TryChangeHotkey(binding, bindHotkey))
+                            setShortcuts(compose ? preferences.Hotkey : binding, compose ? binding : preferences.ComposeHotkey))
                         {
                             cancel();
                             bindingChanged();
@@ -346,7 +365,9 @@ namespace T9StrokeNeo
                     bindingFields.Add(refresh);
                     var reset = CreateButton("還原", delegate
                     {
-                        if (action.HasValue ? preferences.ResetKey(action.Value) : TryChangeHotkey(NeoPreferences.DefaultHotkey, bindHotkey))
+                        if (action.HasValue ? preferences.ResetKey(action.Value) :
+                            setShortcuts(compose ? preferences.Hotkey : NeoPreferences.DefaultHotkey,
+                                compose ? NeoPreferences.DefaultComposeHotkey : preferences.ComposeHotkey))
                             bindingChanged();
                         else
                         {
@@ -358,10 +379,11 @@ namespace T9StrokeNeo
                     return LabeledSetting(title, new NeoEditFrame(field), reset);
                 };
 
+                Func<string, InputAction?, NeoFieldRow> bindingRow = (title, action) => makeBindingRow(title, action, false);
                 pages[0].Controls.Add(summary);
                 pages[0].Controls.Add(CreateButton("調整外觀", delegate { selected = 3; selectPage(); }));
                 pages[0].Controls.Add(new Label {Text = "每一筆，皆精準。", AutoSize = true, Margin = new Padding(3, 18, 3, 6)});
-                pages[1].Controls.AddRange(new Control[] {automatic, follow, complete});
+                pages[1].Controls.AddRange(new Control[] {automatic, follow, complete, punctuation});
                 pages[2].Controls.Add(new Label {Text = "香港繁體中文", AutoSize = true});
                 PopulateDictionarySettings(dialog, pages[2]);
                 pages[3].Controls.AddRange(new Control[] {Section("主題與字級"),
@@ -370,7 +392,7 @@ namespace T9StrokeNeo
                 pages[4].Controls.AddRange(new Control[] {
                     CreateButton("還原全部鍵位", delegate
                     {
-                        if (!TryChangeHotkey(NeoPreferences.DefaultHotkey, bindHotkey))
+                        if (!setShortcuts(NeoPreferences.DefaultHotkey, NeoPreferences.DefaultComposeHotkey))
                         {
                             shortcutNotice.Text = "預設全域快捷鍵已被佔用，原有鍵位已保留。";
                             return;
@@ -390,7 +412,14 @@ namespace T9StrokeNeo
                     new Label {Text = "1–9／0 數字選字 · ↑／↓ 移動選取", AutoSize = true},
                     Section("語言及全域快捷鍵"), bindingRow("切換中文／英文", InputAction.Language),
                     CreateButton("停用單鍵中英切換", delegate { preferences.DisableLanguageTap(); bindingChanged(); }),
-                    bindingRow("暫停／恢復輸入", null)});
+                    bindingRow("暫停／恢復輸入", null),
+                    makeBindingRow("Smart Compose", null, true), composeQuick,
+                    LabeledSetting("優先組字的程式", new NeoEditFrame(composeApps)),
+                    new Label {Text = "輸入程式檔名（例如 example.exe），以逗號分隔。\n在已確認的文字欄按筆畫鍵直接開啟組字。", AutoSize = true},
+                    CreateButton("停用 Smart Compose 快捷鍵", delegate
+                    {
+                        if (setShortcuts(preferences.Hotkey, Keys.None)) bindingChanged();
+                    })});
                 var level = LabeledSetting("音效音量", volume, volumeLabel);
                 pages[5].Controls.AddRange(new Control[] {Section("事件音效"),
                     LabeledSetting("啟動音效", startupSound, CreateButton("試聽啟動音效", delegate { NeoSound.Play(true, volume.Value); })),
@@ -560,7 +589,9 @@ namespace T9StrokeNeo
             text("ChineseStroke Neo", titleFont, 9);
             text("Precision in Every Stroke.", captionFont, 4);
             text("每一筆，皆精準。", font, 9);
-            text("v" + Application.ProductVersion, captionFont, 20);
+            text("v" + Application.ProductVersion, captionFont, 8);
+            text("Git " + Program.BuildCheckpoint(), font, 5);
+            text(LanguageStatus, font, 14);
 
             var features = new NeoSettingRow {ColumnCount = 3, Dock = DockStyle.Fill, AutoSize = true,
                 Padding = new Padding(0, 10, 0, 14), Margin = new Padding(0, 0, 0, 10)};
@@ -581,7 +612,7 @@ namespace T9StrokeNeo
             const string dictionaryName = "Rime Stroke 字碼", dictionaryLicense = "上游 LGPL-3.0";
 #endif
             foreach (var pair in new[] {"開發者", "LemonRyan", "Neo 原創程式", "MIT License", dictionaryName, dictionaryLicense, "HKCanCor", "CC BY 4.0", "粵典公開頻率", "公有領域", "OpenCC", "Apache-2.0", "視覺設計", "Graphite & Jade",
-                "版本渠道", "Beta · 本機驗收"})
+                "版本渠道", "Portable Beta"})
                 info.Controls.Add(new Label {Text = pair, UseMnemonic = false, AutoSize = true, Margin = new Padding(4, 3, 4, 6),
                     Anchor = info.Controls.Count % 2 == 0 ? AnchorStyles.Left : AnchorStyles.Right});
             card.Controls.Add(info);

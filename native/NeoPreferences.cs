@@ -21,8 +21,29 @@ namespace T9StrokeNeo
         internal bool TabCommits;
         internal bool AutoActivate = true;
         internal bool CompleteCodesOnly;
+        internal bool ChinesePunctuation = true;
         internal const Keys DefaultHotkey = Keys.Control | Keys.Alt | Keys.J;
         internal Keys Hotkey = DefaultHotkey;
+        internal const Keys DefaultComposeHotkey = Keys.Control | Keys.Alt | Keys.K;
+        internal Keys ComposeHotkey = DefaultComposeHotkey;
+        internal bool ComposeQuickKey = true;
+        internal string ComposeApplications = "";
+
+        internal static string NormalizeComposeApplications(string value)
+        {
+            return string.Join(", ", value.Split(',').Select(name => name.Trim())
+                .Where(name => name.Length > 4 && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                    name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Take(12));
+        }
+
+        internal bool PrefersCompose(string image)
+        {
+            return ComposeApplications.Length != 0 && ComposeApplications.Split(',')
+                .Any(name => string.Equals(name.Trim(), image, StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal bool UsesComposeQuickKey { get { return ComposeQuickKey && !HasPrimary(Keys.Q); } }
         internal bool StartupSound = true, ExitSound = true;
         internal int Volume = 50;
         internal StorageMode? Storage;
@@ -69,6 +90,8 @@ namespace T9StrokeNeo
             overrides = null;
             TapShift = SpacePages = true;
             TabCommits = false;
+            ComposeQuickKey = true;
+            ComposeApplications = "";
         }
 
         internal void DisableLanguageTap()
@@ -143,16 +166,16 @@ namespace T9StrokeNeo
                 default: return key.ToString();
             }
         }
-        internal string HotkeyLabel
+        internal string HotkeyLabel { get { return ShortcutLabel(Hotkey); } }
+        internal string ComposeHotkeyLabel { get { return ShortcutLabel(ComposeHotkey); } }
+
+        internal static string ShortcutLabel(Keys binding)
         {
-            get
-            {
-                Keys key = Hotkey & Keys.KeyCode;
-                return ((Hotkey & Keys.Control) != 0 ? "Ctrl+" : "") +
-                    ((Hotkey & Keys.Alt) != 0 ? "Alt+" : "") +
-                    ((Hotkey & Keys.Shift) != 0 ? "Shift+" : "") +
-                    (key >= Keys.D0 && key <= Keys.D9 ? ((char)key).ToString() : key.ToString());
-            }
+            Keys key = binding & Keys.KeyCode;
+            return ((binding & Keys.Control) != 0 ? "Ctrl+" : "") +
+                ((binding & Keys.Alt) != 0 ? "Alt+" : "") +
+                ((binding & Keys.Shift) != 0 ? "Shift+" : "") +
+                (key >= Keys.D0 && key <= Keys.D9 ? ((char)key).ToString() : KeyLabel(key));
         }
 
         internal static bool IsHotkey(Keys binding)
@@ -171,8 +194,9 @@ namespace T9StrokeNeo
             return Theme == other.Theme && CandidateSize == other.CandidateSize &&
                 FollowFocus == other.FollowFocus && TapShift == other.TapShift && SpacePages == other.SpacePages &&
                 TabCommits == other.TabCommits && AutoActivate == other.AutoActivate &&
-                CompleteCodesOnly == other.CompleteCodesOnly && Hotkey == other.Hotkey &&
-                StartupSound == other.StartupSound && ExitSound == other.ExitSound &&
+                CompleteCodesOnly == other.CompleteCodesOnly && ChinesePunctuation == other.ChinesePunctuation && Hotkey == other.Hotkey &&
+                ComposeHotkey == other.ComposeHotkey && ComposeQuickKey == other.ComposeQuickKey &&
+                ComposeApplications == other.ComposeApplications && StartupSound == other.StartupSound && ExitSound == other.ExitSound &&
                 Volume == other.Volume && Storage == other.Storage &&
                 (overrides ?? EmptyBindings).SequenceEqual(other.overrides ?? EmptyBindings);
         }
@@ -249,6 +273,12 @@ namespace T9StrokeNeo
                     if (int.TryParse(reader.ReadLine(), out value) && value >= 0 && value <= 2)
                         result.Storage = (StorageMode)value;
                     result.LoadBindings(reader.ReadLine());
+                    result.ChinesePunctuation = reader.ReadLine() != "ascii-punctuation";
+                    if (int.TryParse(reader.ReadLine(), out value) && (value == 0 || IsHotkey((Keys)value)))
+                        result.ComposeHotkey = (Keys)value;
+                    if (result.ComposeHotkey == result.Hotkey) result.ComposeHotkey = Keys.None;
+                    result.ComposeQuickKey = reader.ReadLine() != "compose-q-off";
+                    result.ComposeApplications = NormalizeComposeApplications(reader.ReadLine() ?? "");
                 }
             }
             return result;
@@ -266,7 +296,8 @@ namespace T9StrokeNeo
                     CompleteCodesOnly ? "complete-only" : "prefix-matches", ((int)Hotkey).ToString(),
                     StartupSound ? "startup-sound" : "silent-startup", ExitSound ? "exit-sound" : "silent-exit",
                     Volume.ToString(), Storage.HasValue ? ((int)Storage.Value).ToString() : "",
-                    "keys-v1\t" + string.Join(",", (overrides ?? EmptyBindings).Select(key => ((int)key).ToString()))},
+                    "keys-v1\t" + string.Join(",", (overrides ?? EmptyBindings).Select(key => ((int)key).ToString())),
+                    ChinesePunctuation ? "chinese-punctuation" : "ascii-punctuation", ((int)ComposeHotkey).ToString(), ComposeQuickKey ? "compose-q-on" : "compose-q-off", ComposeApplications},
                     new UTF8Encoding(false));
                 if (File.Exists(path)) File.Replace(staged, path, null);
                 else File.Move(staged, path);

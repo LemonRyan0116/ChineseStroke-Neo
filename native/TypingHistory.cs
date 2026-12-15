@@ -17,6 +17,11 @@ namespace T9StrokeNeo
             new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
         internal readonly Dictionary<string, int> Counts = new Dictionary<string, int>(StringComparer.Ordinal);
         internal bool Enabled = true;
+#if NEO_FIELD_DIAGNOSTICS
+        internal int ContextCount { get { return links.Count; } }
+        internal int PairCount { get { return links.Values.Sum(value => value.Count); } }
+        internal long Evictions { get; private set; }
+#endif
 
         private static string[] Contexts(string previous)
         {
@@ -38,22 +43,25 @@ namespace T9StrokeNeo
             return result;
         }
 
-        private static void MakeRoom<T>(Dictionary<string, T> map, int limit, Func<T, int> strength)
+        private void MakeRoom<T>(Dictionary<string, T> map, int limit, Func<T, int> strength)
         {
             if (map.Count < limit) return;
             // Evict a batch of the least-used entries to amortize pruning under sustained novelty.
             var victims = map.OrderBy(row => strength(row.Value)).ThenBy(row => row.Key, StringComparer.Ordinal)
                 .Take(limit / 8).Select(row => row.Key).ToArray();
             foreach (string victim in victims) map.Remove(victim);
+#if NEO_FIELD_DIAGNOSTICS
+            Evictions += victims.Length;
+#endif
         }
 
-        private static void SetCount(Dictionary<string, int> map, int limit, string word, int count)
+        private void SetCount(Dictionary<string, int> map, int limit, string word, int count)
         {
             if (map.Count == limit && !map.ContainsKey(word)) MakeRoom(map, limit, value => value);
             map[word] = count;
         }
 
-        private static void Add(Dictionary<string, int> map, int limit, string word)
+        private void Add(Dictionary<string, int> map, int limit, string word)
         {
             int seen;
             map.TryGetValue(word, out seen);
@@ -101,9 +109,9 @@ namespace T9StrokeNeo
                         int count;
                         if (fields.Length != 3 || !HanText.IsMatch(fields[1]) ||
                             !int.TryParse(fields[2], out count) || count < 1 || count > 999999) continue;
-                        if (fields[0].Length == 0) SetCount(history.Counts, MaximumWords, fields[1], count);
+                        if (fields[0].Length == 0) history.SetCount(history.Counts, MaximumWords, fields[1], count);
                         else if (Contexts(fields[0]).Contains(fields[0]))
-                            SetCount(history.Link(fields[0]), MaximumFollowers, fields[1], count);
+                            history.SetCount(history.Link(fields[0]), MaximumFollowers, fields[1], count);
                     }
                 }
             }

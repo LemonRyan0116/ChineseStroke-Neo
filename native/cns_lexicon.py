@@ -30,6 +30,10 @@ def records(archive, name):
 
 
 def cns_rows(directory, is_han):
+    return [(glyph, digits.translate(TO_NEO)) for _, glyph, digits in cns_keyed_rows(directory, is_han)]
+
+
+def cns_keyed_rows(directory, is_han):
     for name, expected in ARCHIVES.items():
         if sha256((directory / name).read_bytes()).hexdigest() != expected:
             raise ValueError("Unexpected official archive SHA-256: " + name)
@@ -53,11 +57,11 @@ def cns_rows(directory, is_han):
                 stats["no Han mapping"] += 1
                 continue
             for glyph in sorted(by_position[key]):
-                row = glyph, digits.translate(TO_NEO)
+                row = glyph, digits
                 if row in pairs:
                     stats["duplicate pair"] += 1
                 else:
                     pairs.add(row)
-                    result.append(row)
+                    result.append((key, glyph, digits))
     print("CNS exclusions:", dict(stats))
     return result
